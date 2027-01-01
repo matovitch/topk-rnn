@@ -4,7 +4,7 @@
 
 - Design and terminology: [`docs/DESIGN.md`](docs/DESIGN.md). The original idea note is [`docs/notes/topk-rnn-idea.md`](docs/notes/topk-rnn-idea.md).
 - Default config: `configs/default.toml`. **Never guess config keys — inspect that file or `topk_rnn.config` directly.**
-- The model is signal agnostic: MLPs only. The recurrent state is dense; top-k truncations are side branches used only for the next-tile loss. There is no reconstruction loss and no reversible design.
+- The model is signal agnostic: MLPs only. The recurrent state is dense; top-k truncations are side branches used only for the next-tile loss (each with its own restorer before the shared decoder; lossless bypasses them). There is no reconstruction loss and no reversible design.
 - RMS normalization and hard top-k by absolute value run in fp32.
 
 ## Code conventions

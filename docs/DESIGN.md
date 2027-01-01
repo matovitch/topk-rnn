@@ -41,6 +41,11 @@ Top-k keeps the k coordinates with the largest absolute value and sets the other
 
 At each step the decoder receives four versions of ŝₜ: top-k for **k = 128, 256, 512**, plus the full normalized state ("**lossless**"). The truncated versions are side branches only. The recurrence always carries the full dense state.
 
+As in lpap_v3, each top-k branch has its own **restorer** (`src/topk_rnn/restorers.py`): a tapered Pre-Norm ResMLP with identity skip, applied to the truncated normalized state before the shared decoder. Smaller k gets more blocks: **3 blocks for k=128, 2 for k=256, 1 for k=512**, configurable with `model.restorer_blocks`. The last projection of every block is zero-initialized, so each restorer starts as the exact identity. The lossless branch and inference (`predict_next`) go straight to the shared decoder.
+
+- lossy branch: `sₜ → RMS norm → top-k → restorer_k → shared decoder`
+- lossless branch: `sₜ → RMS norm → shared decoder`
+
 Top-k is only a bottleneck used to shape the latent space: it pushes the most useful information into the largest coordinates. It does not define the dimension of sₜ.
 
 ### No reversible design
@@ -49,7 +54,7 @@ The lpap trick of an exactly invertible lossless branch does not apply: the next
 
 ## Training
 
-- Joint, end-to-end training of the update network, recurrence and decoder.
+- Joint, end-to-end training of the update network, recurrence, restorers and decoder.
 - Loss: pixel L2 (mean squared error) between the prediction and the next tile, for each branch. The four branch losses are summed in parallel, as in lpap_v2. There is no reconstruction loss; this is not an autoencoder.
 - Every prefix counts: a prefix of length t predicts tile t+1, for t = 1 … 15. Tile 16 is the longest prefix and the main evaluation, scored with PSNR.
 - Following the original note, each example samples one prefix length, **uniformly** from 1 to 15 (`train.prefix_mode = "sampled"`). The scaffold also supports `"all"`, which averages the loss over all 15 prefixes of every example.
@@ -68,12 +73,26 @@ Not implemented yet. Evaluate all of them on the same next-tile task, mainly til
 2. A GRU over the prefix.
 3. A small transformer over the prefix.
 
+## Decisions
+
+1. Joint training on next-tile prediction only; no reconstruction loss.
+2. Pixel L2 loss first.
+3. Next-tile prediction from every prefix; uniform prefix lengths first, curriculum later if needed.
+4. Eraser and writing vector depend on the state and the tile; full BPTT; zero initial state.
+5. Full downsampled ImageNet 64×64, grayscale, no augmentation for now.
+6. Tiles are 1D Hilbert-ordered vectors; signal-agnostic MLPs only.
+7. d = 1024; k = 128, 256, 512 and lossless.
+8. Update: eraser plus unweighted writing vector; RMS normalization before top-k and decoder.
+9. No reversible design.
+10. Monitor dead latents only.
+11. One restorer per top-k branch, with 3/2/1 blocks for k = 128/256/512, before the shared decoder; lossless bypasses the restorers (ported from lpap_v3).
+
 ## Scaffold choices to review
 
 These were not settled in the original discussion; the scaffold picks simple defaults:
 
 - One decoder is shared by all four branches.
-- Hidden width 1024, feed-forward width 2048, two residual blocks in both the update network and the decoder (about 21.6M parameters).
+- Hidden width 1024, feed-forward width 2048, two residual blocks in both the update network and the decoder. The full model has about 46.8M parameters, of which about 25.2M are in the restorers (21.6M without them).
 - Position, when enabled, is a learned embedding of the 1D index t.
 - The recurrent state enters the update MLP raw; the blocks normalize internally.
 - Optimizer and training hyperparameters in `configs/default.toml` are placeholders and have not been tuned.

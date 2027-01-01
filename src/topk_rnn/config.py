@@ -25,6 +25,7 @@ class ModelConfig:
     eraser_init: float
     rms_eps: float
     topk_ks: tuple[int, ...]
+    restorer_blocks: tuple[int, ...]
 
     def __post_init__(self) -> None:
         positive = (self.tile_dim, self.d_state, self.d_ff, self.position_dim)
@@ -37,6 +38,8 @@ class ModelConfig:
         ks = self.topk_ks
         if any(not 1 <= k < self.d_state for k in ks) or any(a >= b for a, b in zip(ks, ks[1:], strict=False)):
             raise ConfigError(f"topk_ks must be strictly increasing and in [1, {self.d_state - 1}], got {ks}")
+        if len(self.restorer_blocks) != len(ks) or any(n < 0 for n in self.restorer_blocks):
+            raise ConfigError("restorer_blocks must hold one non-negative count per entry of topk_ks")
 
 
 @dataclass(frozen=True)

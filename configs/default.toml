@@ -13,6 +13,8 @@ use_position = true
 eraser_init = 0.15
 rms_eps = 1e-6
 topk_ks = [128, 256, 512]
+# Restorer depth for each top-k branch, in the same order as topk_ks. Lossless has no restorer.
+restorer_blocks = [3, 2, 1]
 
 [train]
 seed = 0

@@ -9,6 +9,7 @@ from torch import nn
 
 from topk_rnn.config import ModelConfig
 from topk_rnn.resmlp import ResMLP
+from topk_rnn.restorers import Restorers
 from topk_rnn.topk import topk_cutoff
 
 LOSSLESS = "lossless"
@@ -72,6 +73,7 @@ class TopKRNN(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.cell = UpdateCell(cfg)
+        self.restorers = Restorers(cfg.d_state, cfg.d_ff, cfg.topk_ks, cfg.restorer_blocks)
         self.decoder = Decoder(cfg)
 
     def initial_state(self, x: torch.Tensor) -> torch.Tensor:
@@ -95,9 +97,9 @@ class TopKRNN(nn.Module):
         return states[torch.arange(states.shape[0], device=states.device), lengths - 1]
 
     def decode_branches(self, states: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Decode top-k truncations and the full state with one shared decoder."""
+        """Restore and decode top-k truncations; decode the full state directly with the same decoder."""
         z = rms_normalize(states, self.cfg.rms_eps)
-        out = {branch_name(k): self.decoder(topk_cutoff(z, k)[0]) for k in self.cfg.topk_ks}
+        out = {branch_name(k): self.decoder(self.restorers(k, topk_cutoff(z, k)[0])) for k in self.cfg.topk_ks}
         out[LOSSLESS] = self.decoder(z)
         return out
 
