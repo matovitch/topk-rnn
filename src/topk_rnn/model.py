@@ -33,11 +33,6 @@ class UpdateCell(nn.Module):
         super().__init__()
         self.cfg = cfg
         in_dim = cfg.tile_dim + cfg.d_state
-        self.position: nn.Embedding | None = None
-        if cfg.use_position:
-            # Index 0 is unused: t runs from 1 to num_tiles − 1.
-            self.position = nn.Embedding(cfg.num_tiles, cfg.position_dim)
-            in_dim += cfg.position_dim
         self.input = nn.Linear(in_dim, cfg.d_state)
         self.blocks = ResMLP(cfg.d_state, cfg.update_blocks, cfg.d_ff)
         self.norm = nn.LayerNorm(cfg.d_state)
@@ -45,12 +40,8 @@ class UpdateCell(nn.Module):
         self.writer = nn.Linear(cfg.d_state, cfg.d_state)
         nn.init.constant_(self.eraser.bias, math.log(cfg.eraser_init / (1.0 - cfg.eraser_init)))
 
-    def forward(self, x: torch.Tensor, state: torch.Tensor, t: int) -> torch.Tensor:
-        parts = [x, state.float()]
-        if self.position is not None:
-            index = torch.full((x.shape[0],), t, dtype=torch.long, device=x.device)
-            parts.append(self.position(index))
-        h = self.norm(self.blocks(self.input(torch.cat(parts, dim=-1))))
+    def forward(self, x: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+        h = self.norm(self.blocks(self.input(torch.cat([x, state.float()], dim=-1))))
         e = torch.sigmoid(self.eraser(h).float())
         v = self.writer(h).float()
         return (1.0 - e) * state + v
@@ -88,7 +79,7 @@ class TopKRNN(nn.Module):
         state = self.initial_state(tiles)
         states = []
         for t in range(1, steps + 1):
-            state = self.cell(tiles[:, t - 1], state, t)
+            state = self.cell(tiles[:, t - 1], state)
             states.append(state)
         return torch.stack(states, dim=1)
 

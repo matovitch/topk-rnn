@@ -25,11 +25,8 @@ def test_default_config() -> None:
         train(cfg)
 
 
-@pytest.mark.parametrize("use_position", [True, False])
-def test_forward_shapes(tiny_config: Config, use_position: bool) -> None:
-    from dataclasses import replace
-
-    cfg = replace(tiny_config, model=replace(tiny_config.model, use_position=use_position))
+def test_forward_shapes(tiny_config: Config) -> None:
+    cfg = tiny_config
     model = TopKRNN(cfg.model)
     tiles = random_batch(cfg, torch.Generator().manual_seed(0))
     predictions, states = model(tiles)
@@ -58,7 +55,7 @@ def test_update_and_causality(tiny_config: Config) -> None:
     h1 = model.cell.eraser.register_forward_hook(lambda _m, _i, out: captured.update(e=torch.sigmoid(out)))
     h2 = model.cell.writer.register_forward_hook(lambda _m, _i, out: captured.update(v=out))
     previous = torch.randn(2, 32)
-    state = model.cell(tiles[:, 0], previous, 1)
+    state = model.cell(tiles[:, 0], previous)
     h1.remove()
     h2.remove()
     assert torch.allclose(state, (1 - captured["e"]) * previous + captured["v"])

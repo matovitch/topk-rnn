@@ -111,7 +111,7 @@ def train(config: Config) -> list[dict[str, float]]:
 def smoke_config(config: Config) -> Config:
     """Tiny run on random data; shrinks the model so it finishes quickly on CPU."""
     d = 32
-    model = replace(config.model, d_state=d, d_ff=64, position_dim=4, topk_ks=(4, 8, 16))
+    model = replace(config.model, d_state=d, d_ff=64, topk_ks=(4, 8, 16))
     train_cfg = replace(config.train, device="cpu", batch_size=2, warmup_steps=0, monitor_ks=(4, 16))
     run = replace(config.run, name="smoke", steps=2, log_every=1, checkpoint_every=2)
     return replace(config, model=model, train=train_cfg, run=run, data=replace(config.data, source="synthetic"))

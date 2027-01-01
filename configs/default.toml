@@ -7,9 +7,6 @@ d_state = 1024
 d_ff = 2048
 update_blocks = 2
 decoder_blocks = 2
-position_dim = 32
-# Position input is still an open design question; enabled here as the suggested default.
-use_position = true
 eraser_init = 0.15
 rms_eps = 1e-6
 topk_ks = [128, 256, 512]

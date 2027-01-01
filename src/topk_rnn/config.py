@@ -20,15 +20,13 @@ class ModelConfig:
     d_ff: int
     update_blocks: int
     decoder_blocks: int
-    position_dim: int
-    use_position: bool
     eraser_init: float
     rms_eps: float
     topk_ks: tuple[int, ...]
     restorer_blocks: tuple[int, ...]
 
     def __post_init__(self) -> None:
-        positive = (self.tile_dim, self.d_state, self.d_ff, self.position_dim)
+        positive = (self.tile_dim, self.d_state, self.d_ff)
         if min(positive) <= 0 or self.num_tiles < 2 or min(self.update_blocks, self.decoder_blocks) < 0:
             raise ConfigError("invalid model dimensions")
         if not 0.0 < self.eraser_init < 1.0:

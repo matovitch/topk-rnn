@@ -22,7 +22,7 @@ pixi run -e cpu lint
 Override config values with, for example:
 
 ```bash
-pixi run train --set train.batch_size=64 --set model.use_position=false
+pixi run train --set train.batch_size=64
 ```
 
 Much of the generic code is ported from lpap_v3; each ported file names its origin.

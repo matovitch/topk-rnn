@@ -21,7 +21,7 @@ The architecture is **signal agnostic**: MLPs only, no convolutions, and no imag
 
 The recurrent state sₜ ∈ ℝᵈ is **dense with a fixed dimension d = 1024**, independent of k. The initial state s₀ is zero.
 
-At each step t = 1 … 15, an update MLP takes the current tile xₜ, its position t and the previous state sₜ₋₁, and produces two d-dimensional vectors:
+At each step t = 1 … 15, an update MLP takes only the current tile xₜ and the previous state sₜ₋₁, and produces two d-dimensional vectors:
 
 - an **eraser** eₜ ∈ [0, 1]ᵈ, from a sigmoid, with bias initialized so eₜ starts around 0.1–0.2 (0.15 in the default config);
 - a **writing vector** vₜ, unbounded (no tanh).
@@ -87,20 +87,20 @@ Not implemented yet. Evaluate all of them on the same next-tile task, mainly til
 10. Monitor dead latents only.
 11. One restorer per top-k branch, with 3/2/1 blocks for k = 128/256/512, before the shared decoder; lossless bypasses the restorers (ported from lpap_v3).
 
+12. No explicit position input; the state must track position itself.
+
 ## Scaffold choices to review
 
 These were not settled in the original discussion; the scaffold picks simple defaults:
 
 - One decoder is shared by all four branches.
 - Hidden width 1024, feed-forward width 2048, two residual blocks in both the update network and the decoder. The full model has about 46.8M parameters, of which about 25.2M are in the restorers (21.6M without them).
-- Position, when enabled, is a learned embedding of the 1D index t.
 - The recurrent state enters the update MLP raw; the blocks normalize internally.
 - Optimizer and training hyperparameters in `configs/default.toml` are placeholders and have not been tuned.
 
 ## Open points
 
 - **Data preparation format and pipeline**: storage format, download and conversion scripts, and train/validation splits.
-- **Explicit position input**: whether to feed the Hilbert position t to the update network. Suggested: yes. The scaffold enables it and can disable it with `model.use_position = false`.
 
 ## Roadmap
 
