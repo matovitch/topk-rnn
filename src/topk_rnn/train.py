@@ -1,5 +1,5 @@
 # Training step and checkpoint contents adapted from lpap_v3 src/lpap/train.py
-"""Single-stage joint training loop. Real data loading is a TODO."""
+"""Single-stage joint training loop."""
 
 from __future__ import annotations
 

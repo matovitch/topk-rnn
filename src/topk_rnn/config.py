@@ -70,6 +70,17 @@ class TrainConfig:
 class DataConfig:
     source: str
     path: str
+    repo_id: str
+    revision: str
+    source_repo_id: str
+    source_revision: str
+    images_per_shard: int
+    decode_batch_size: int
+    workers: int
+
+    def __post_init__(self) -> None:
+        if min(self.images_per_shard, self.decode_batch_size) <= 0 or self.workers < 0:
+            raise ConfigError("invalid data preparation sizes or worker count")
 
 
 @dataclass(frozen=True)

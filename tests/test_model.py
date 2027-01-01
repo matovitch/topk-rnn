@@ -17,12 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_default_config() -> None:
     cfg = load_config(ROOT / "configs/default.toml")
+    assert cfg.data.source == "imagenet"
     assert cfg.model.d_state == 1024
     assert cfg.model.topk_ks == (128, 256, 512)
     with pytest.raises(ConfigError):
         load_config(ROOT / "configs/default.toml", {"model.unknown": 1})
-    with pytest.raises(NotImplementedError):
-        train(cfg)
 
 
 def test_forward_shapes(tiny_config: Config) -> None:

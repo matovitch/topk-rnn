@@ -8,6 +8,7 @@ lpap showed how strong the top-k autoencoder approach is. Here we want to find o
 
 ## Data
 
+- Storage and loading: `scripts/prepare_imagenet64_gray.py` writes sharded uint8 `.npy` arrays and a manifest; `src/topk_rnn/imagenet.py` downloads the private copy from Hugging Face and memory-maps the arrays. Training samples uniformly with replacement from the training split.
 - Full downsampled ImageNet 64×64 from the start: [benjamin-paine/imagenet-1k-64x64](https://huggingface.co/datasets/benjamin-paine/imagenet-1k-64x64). About 1.28M training images and about 1.9 GB of compressed parquet. As grayscale uint8, the training set is about 1.28M × 4096 B ≈ 5.2 GB.
 - Convert to grayscale and preprocess once into a compact array format. Scale pixels to [0, 1].
 - No data augmentation for now: the dataset is diverse and every prefix is trained.
@@ -100,7 +101,7 @@ These were not settled in the original discussion; the scaffold picks simple def
 
 ## Open points
 
-- **Data preparation format and pipeline**: storage format, download and conversion scripts, and train/validation splits.
+- **Data preparation format and pipeline**: resolved; see the Data section. The original train, validation and test splits are preserved.
 
 ## Roadmap
 

@@ -39,3 +39,10 @@ output_dir = "runs"
 [data]
 source = "imagenet"
 path = "data/imagenet64"
+repo_id = "matovitch/imagenet64-gray"
+revision = "main"
+source_repo_id = "benjamin-paine/imagenet-1k-64x64"
+source_revision = "f12246fedf1127d5b34bea760b61ef00e0f3d603"
+images_per_shard = 200000  # 819 MB of grayscale uint8 images
+decode_batch_size = 1024
+workers = 0  # 0 uses all available CPUs
