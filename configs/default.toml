@@ -1,0 +1,42 @@
+# Initial scaffold values; training hyperparameters are not tuned yet.
+
+[model]
+tile_dim = 256
+num_tiles = 16
+d_state = 1024
+d_ff = 2048
+update_blocks = 2
+decoder_blocks = 2
+position_dim = 32
+# Position input is still an open design question; enabled here as the suggested default.
+use_position = true
+eraser_init = 0.15
+rms_eps = 1e-6
+topk_ks = [128, 256, 512]
+
+[train]
+seed = 0
+device = "auto"
+batch_size = 256
+learning_rate = 3e-4
+weight_decay = 0.01
+beta1 = 0.9
+beta2 = 0.95
+warmup_steps = 500
+min_lr_ratio = 0.1
+schedule = "cosine"
+grad_clip = 1.0
+# "sampled": one uniform prefix length per example. "all": every prefix of every example.
+prefix_mode = "sampled"
+monitor_ks = [128, 512]
+
+[run]
+name = "topk-rnn-first"
+steps = 25000
+log_every = 100
+checkpoint_every = 2500
+output_dir = "runs"
+
+[data]
+source = "imagenet"
+path = "data/imagenet64"
