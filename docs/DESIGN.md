@@ -12,9 +12,9 @@ lpap showed how strong the top-k autoencoder approach is. Here we want to find o
 - Full downsampled ImageNet 64×64 from the start: [benjamin-paine/imagenet-1k-64x64](https://huggingface.co/datasets/benjamin-paine/imagenet-1k-64x64). About 1.28M training images and about 1.9 GB of compressed parquet. As grayscale uint8, the training set is about 1.28M × 4096 B ≈ 5.2 GB.
 - Convert to grayscale and preprocess once into a compact array format. Scale pixels to [0, 1].
 - No data augmentation for now: the dataset is diverse and every prefix is trained.
-- Split each 64×64 image into 16 tiles of 16×16 pixels. Order the tiles along a **4×4 Hilbert curve**, so consecutive tiles are neighbors in the image.
-- Flatten each tile along a **16×16 Hilbert curve** into a 256-dimensional vector. Each image becomes a sequence x₁ … x₁₆. The mapping is implemented, with its inverse, in `src/topk_rnn/hilbert.py`.
-- Every tile within the image is read along a Hilbert curve with the same orientation.
+- Read each 64×64 image along **one continuous 64×64 Hilbert curve** and cut it into 16 consecutive chunks of 256 pixels.
+- Each chunk is one 16×16 tile, flattened in curve order into a 256-dimensional vector. Each image becomes a sequence x₁ … x₁₆. The mapping is implemented, with its inverse, in `src/topk_rnn/hilbert.py`.
+- Because the curve is continuous, the last pixel of a tile and the first pixel of the next tile are neighbors in the image. Each chunk is traversed with the rotation or reflection that keeps the curve continuous, so tiles do not all share one orientation.
 
 The architecture is **signal agnostic**: MLPs only, no convolutions, and no image or 2D prior. The model only sees 256-dimensional vectors. For an MLP, the Hilbert order inside a tile is just a storage convention (any fixed order is equivalent up to a permutation of the weights). The Hilbert order between tiles matters because it determines which neighbors the RNN has already seen.
 

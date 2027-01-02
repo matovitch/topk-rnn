@@ -1,5 +1,5 @@
 # Hilbert ordering adapted from lpap_v3 src/lpap/data.py
-"""Two-level Hilbert ordering: (…, 64, 64) images ↔ (…, 16, 256) tiles."""
+"""One continuous 64×64 Hilbert curve cut into 16 chunks of 256 pixels: (…, 64, 64) images ↔ (…, 16, 256) tiles."""
 
 from __future__ import annotations
 
@@ -61,20 +61,19 @@ def xy2d(n: int, x: int, y: int) -> int:
 
 @functools.cache
 def tile_indices() -> Int[torch.Tensor, "16 256"]:
-    """Row-major pixel index in the 64×64 image for every tile and within-tile position."""
-    rows = []
-    for t in range(GRID * GRID):
-        tx, ty = d2xy(GRID, t)
-        row = []
-        for i in range(TILE * TILE):
-            x, y = d2xy(TILE, i)
-            row.append((ty * TILE + y) * SIDE + tx * TILE + x)
-        rows.append(row)
-    return torch.tensor(rows, dtype=torch.long)
+    """Row-major pixel index in the 64×64 image for every tile and within-tile position.
+
+    The tiles are consecutive chunks of one 64×64 Hilbert curve, so the sequence is continuous across tile
+    boundaries. Each chunk covers one 16×16 square, traversed with the rotation or reflection that keeps the
+    curve continuous.
+    """
+    curve = [y * SIDE + x for x, y in (d2xy(SIDE, d) for d in range(SIDE * SIDE))]
+    chunk = TILE * TILE
+    return torch.tensor([curve[t * chunk : (t + 1) * chunk] for t in range(GRID * GRID)], dtype=torch.long)
 
 
 def image_to_tiles(images: torch.Tensor) -> torch.Tensor:
-    """Split (…, 64, 64) grayscale images into (…, 16, 256) Hilbert-ordered tiles."""
+    """Split (…, 64, 64) grayscale images into (…, 16, 256) tiles cut from one continuous Hilbert curve."""
     if tuple(images.shape[-2:]) != (SIDE, SIDE):
         raise ValueError(f"expected images of shape (…, {SIDE}, {SIDE}), got {tuple(images.shape)}")
     return images.flatten(-2)[..., tile_indices().to(images.device)]

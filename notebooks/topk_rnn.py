@@ -97,7 +97,7 @@ def _(importlib, source_commit, sys):
 
     from topk_rnn.checkpoint_schedule import CheckpointUploader
     from topk_rnn.config import load_config
-    from topk_rnn.hilbert import d2xy, image_to_tiles, tiles_to_image
+    from topk_rnn.hilbert import image_to_tiles, tile_indices, tiles_to_image
     from topk_rnn.imagenet import MANIFEST, ImageNetGray
     from topk_rnn.losses import next_tile_loss, next_tile_targets, psnr
     from topk_rnn.model import TopKRNN
@@ -128,7 +128,7 @@ def _(importlib, source_commit, sys):
         TopKRNN,
         UTC,
         build_optimizer,
-        d2xy,
+        tile_indices,
         datetime,
         huggingface_hub,
         image_to_tiles,
@@ -323,7 +323,7 @@ def _(mo):
 
 
 @app.cell
-def _(d2xy, image_to_tiles, mo, np, plt, tiles_to_image, torch, train_data):
+def _(image_to_tiles, mo, np, plt, tile_indices, tiles_to_image, torch, train_data):
     mo.stop(train_data is None, mo.md("_The tiling check will run once the dataset is available._"))
     assert train_data is not None
     sample_images = np.array(train_data.shards[0][:4], copy=True)
@@ -334,13 +334,13 @@ def _(d2xy, image_to_tiles, mo, np, plt, tiles_to_image, torch, train_data):
     )
     assert torch.equal(train_data[: len(sample_images)], sample_tiles)
 
-    # Lay out 16 patches in sequence order, restoring the 2D pixel order within each patch.
+    # Lay out 16 patches in sequence order, each shown as it sits in the image (chunks keep their orientation).
+    _indices = tile_indices()
     _ordered = torch.empty(sample_images.shape, dtype=torch.float32)
-    for _pixel in range(256):
-        _x, _y = d2xy(16, _pixel)
-        for _tile in range(16):
-            _row, _col = divmod(_tile, 4)
-            _ordered[:, _row * 16 + _y, _col * 16 + _x] = sample_tiles[:, _tile, _pixel]
+    for _tile in range(16):
+        _ys, _xs = _indices[_tile] // 64, _indices[_tile] % 64
+        _row, _col = divmod(_tile, 4)
+        _ordered[:, _row * 16 + _ys - _ys.min(), _col * 16 + _xs - _xs.min()] = sample_tiles[:, _tile]
 
     _n = len(sample_images)
     _fig, _axes = plt.subplots(3, _n, figsize=(2.4 * _n, 7.2), squeeze=False)
@@ -640,7 +640,7 @@ def _(
         _start = time.monotonic()
         for _i in range(config.run.steps):
             _step = training_state["step"]
-            _lr = learning_rate(config.train, _i, config.run.steps)
+            _lr = learning_rate(config.train, _step, config.run.steps)
             for _group in optimizer.param_groups:
                 _group["lr"] = _lr
             _idx = torch.randint(len(train_data), (config.train.batch_size,), generator=training_state["data_rng"])
