@@ -41,8 +41,10 @@ def _():
     from topk_rnn.config import load_config
     from topk_rnn.imagenet import load_imagenet
     from topk_rnn.inspect import (
+        download_checkpoint,
         hf_token,
         list_checkpoints,
+        list_run_checkpoints,
         load_model,
         resolve_checkpoint,
         state_statistics,
@@ -53,8 +55,10 @@ def _():
     settings = tomllib.loads((root / "configs" / "inspect.toml").read_text())
     return (
         Path,
+        download_checkpoint,
         hf_token,
         list_checkpoints,
+        list_run_checkpoints,
         load_config,
         load_imagenet,
         load_model,
@@ -358,6 +362,147 @@ def _(
     }
     (_out / "summary.json").write_text(json.dumps(_summary, indent=2))
     mo.md("Saved:\n\n" + "\n".join(f"- `{p}`" for p in [*_paths, _out / "summary.json"]))
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## 6. Watch a run (asynchronous inspection)
+
+    Polls the HF model repo for checkpoints stored as `runs/<run_id>/step_<step>.pt`, inspects every new one on the same
+    validation images, and tracks key stats over steps. Turn on the refresh switch to poll automatically.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    refresh = mo.ui.refresh(options=["15s", "30s", "1m", "5m"], default_interval="1m", label="poll HF")
+    refresh  # noqa: B018
+    return (refresh,)
+
+
+@app.cell
+def _(list_run_checkpoints, mo, refresh, settings):
+    refresh  # noqa: B018
+    try:
+        runs = list_run_checkpoints(settings["checkpoint"]["repo_id"], settings["checkpoint"]["revision"])
+        runs_error = None
+    except Exception as exc:
+        runs, runs_error = {}, f"{type(exc).__name__}: {exc}"
+    run_choice = mo.ui.dropdown(options=list(runs), value=next(iter(runs), None), label="run")
+    mo.vstack(
+        [
+            mo.md(
+                f"{len(runs)} run(s) with scheduled checkpoints."
+                + (f" Could not list: {runs_error}" if runs_error else "")
+            ),
+            run_choice,
+        ]
+    )
+    return run_choice, runs
+
+
+@app.cell
+def _(mo):
+    watch_cache = {}  # filename -> summary row; survives refreshes because this cell does not depend on them
+    return (watch_cache,)
+
+
+@app.cell
+def _(
+    download_checkpoint,
+    ins,
+    load_model,
+    mo,
+    plots,
+    run_choice,
+    runs,
+    settings,
+    state_statistics,
+    tile_psnr,
+    trace,
+    trace_model,
+    watch_cache,
+):
+    import matplotlib.pyplot as plt
+
+    mo.stop(run_choice.value is None, mo.md("_No scheduled checkpoints found yet._"))
+    _rows = []
+    _latest = None
+    for _step, _filename in runs[run_choice.value]:
+        if _filename not in watch_cache:
+            _m, _meta = load_model(
+                download_checkpoint(_filename, settings["checkpoint"]["repo_id"], settings["checkpoint"]["revision"])
+            )
+            _tr = trace_model(_m, trace.tiles, ins["batch_size"])
+            _steps = tuple(t for t in ins["state_steps"] if t <= _tr.states.shape[1])
+            _stats = state_statistics(_tr, _m.cfg.topk_ks, _steps)
+            watch_cache[_filename] = {
+                "step": _step,
+                "stats": _stats,
+                "curves": tile_psnr(_tr),
+                "trace": _tr,
+                "steps": _steps,
+            }
+        _entry = watch_cache[_filename]
+        _latest = _entry
+        _row = {"step": _step}
+        for _label, _mm in _entry["stats"]["pooled"].items():
+            for _key in ("mean", "std", "skewness", "excess_kurtosis"):
+                _row[f"{_label}/{_key}"] = _mm[_key]
+        for _name, _vals in _entry["curves"].items():
+            _row[f"psnr/{_name}"] = _vals[-1]
+        for _name, _u in _entry["stats"]["usage"].items():
+            _row[f"dead/{_name}"] = _u["dead_share"]
+        _rows.append(_row)
+    _rows.sort(key=lambda r: r["step"])
+    _xs = [max(r["step"], 1) for r in _rows]
+    _fig, _axes = plt.subplots(2, 2, figsize=(11, 7))
+    for _label in ("raw", "normed"):
+        _axes[0, 0].plot(_xs, [r[f"{_label}/mean"] for r in _rows], marker="o", label=_label)
+        _axes[0, 1].plot(_xs, [r[f"{_label}/skewness"] for r in _rows], marker="o", label=f"{_label} skewness")
+        _axes[0, 1].plot(
+            _xs, [r[f"{_label}/excess_kurtosis"] for r in _rows], marker="s", ls="--", label=f"{_label} excess kurtosis"
+        )
+    for _key in _rows[0]:
+        if _key.startswith("psnr/"):
+            _axes[1, 0].plot(_xs, [r[_key] for r in _rows], marker="o", label=_key.split("/", 1)[1])
+        elif _key.startswith("dead/"):
+            _axes[1, 1].plot(_xs, [r[_key] for r in _rows], marker="o", label=_key.split("/", 1)[1])
+    for _ax, _title in zip(
+        _axes.flat,
+        ("state mean", "state skewness and excess kurtosis", "tile-16 PSNR (dB)", "dead-latent share"),
+        strict=True,
+    ):
+        _ax.set_xscale("log")
+        _ax.set_xlabel("step")
+        _ax.set_title(_title)
+        _ax.grid(alpha=0.3)
+        _ax.legend(fontsize=8)
+    _fig.tight_layout()
+    _table = (
+        "| step | raw mean | raw skew | normed mean | normed skew | normed kurtosis | PSNR lossless | dead k128 |\n"
+    )
+    _table += "|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    _table += "\n".join(
+        f"| {r['step']} | {r['raw/mean']:.4f} | {r['raw/skewness']:.3f} | {r['normed/mean']:.4f} | "
+        f"{r['normed/skewness']:.3f} | {r['normed/excess_kurtosis']:.3f} | {r['psnr/lossless']:.2f} | "
+        f"{r.get('dead/k128', float('nan')):.1%}"
+        for r in _rows
+    )
+    mo.vstack(
+        [
+            mo.md(f"**{len(_rows)} checkpoint(s)** of `{run_choice.value}`; newest at step {_latest['step']}."),
+            mo.md(_table),
+            _fig,
+            mo.md(f"### Newest checkpoint (step {_latest['step']})"),
+            plots.gallery_branches(_latest["trace"], ins["gallery_images"]),
+            plots.state_histograms(_latest["trace"], _latest["steps"]),
+            plots.psnr_figure(_latest["curves"]),
+        ]
+    )
     return
 
 

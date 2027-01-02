@@ -46,3 +46,11 @@ source_revision = "f12246fedf1127d5b34bea760b61ef00e0f3d603"
 images_per_shard = 200000  # 819 MB of grayscale uint8 images
 decode_batch_size = 1024
 workers = 0  # 0 uses all available CPUs
+
+[checkpoint]
+# Upload checkpoints to the HF model repo at steps first_step, first_step*factor, first_step*factor^2, ... and at the end.
+enabled = true
+repo_id = "matovitch/topk-rnn"
+first_step = 1000
+factor = 2.0
+run_id = ""  # empty uses [run].name

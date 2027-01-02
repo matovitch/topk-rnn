@@ -40,6 +40,26 @@ def list_checkpoints(repo_id: str = CHECKPOINT_REPO, revision: str = "main") -> 
     return sorted(f for f in files if f.endswith(".pt"))
 
 
+def list_run_checkpoints(repo_id: str = CHECKPOINT_REPO, revision: str = "main") -> dict[str, list[tuple[int, str]]]:
+    """Checkpoints stored as runs/<run_id>/step_<step>.pt, grouped by run id and sorted by step."""
+    import re
+
+    from huggingface_hub import HfApi
+
+    runs: dict[str, list[tuple[int, str]]] = {}
+    for name in HfApi(token=hf_token()).list_repo_files(repo_id, repo_type="model", revision=revision):
+        match = re.fullmatch(r"runs/(.+)/step_(\d+)\.pt", name)
+        if match:
+            runs.setdefault(match.group(1), []).append((int(match.group(2)), name))
+    return {run: sorted(items) for run, items in sorted(runs.items())}
+
+
+def download_checkpoint(filename: str, repo_id: str = CHECKPOINT_REPO, revision: str = "main") -> Path:
+    from huggingface_hub import hf_hub_download
+
+    return Path(hf_hub_download(repo_id, filename, repo_type="model", revision=revision, token=hf_token()))
+
+
 def resolve_checkpoint(
     local_path: str | Path | None = None,
     repo_id: str = CHECKPOINT_REPO,

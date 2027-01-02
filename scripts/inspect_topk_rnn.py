@@ -25,9 +25,14 @@ from topk_rnn.inspect import hf_token, load_model, resolve_checkpoint, state_sta
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(settings: dict, checkpoint: Path, output: Path) -> dict:
-    ins = settings["inspect"]
-    model, meta = load_model(checkpoint)
+def validation_tiles(val, ins: dict):
+    import numpy as np
+
+    count = max(ins["stats_images"], ins["gallery_images"])
+    return val[np.arange(min(count, len(val)))]
+
+
+def load_validation(settings: dict):
     data_cfg = replace(
         load_config(ROOT / "configs" / "default.toml").data,
         path=settings["data"]["path"],
@@ -36,11 +41,14 @@ def run(settings: dict, checkpoint: Path, output: Path) -> dict:
     )
     if not Path(data_cfg.path).is_absolute():
         data_cfg = replace(data_cfg, path=str(ROOT / data_cfg.path))
-    val = load_imagenet(data_cfg, split="validation", token=hf_token())
-    count = max(ins["stats_images"], ins["gallery_images"])
-    import numpy as np
+    return load_imagenet(data_cfg, split="validation", token=hf_token())
 
-    tiles = val[np.arange(min(count, len(val)))]
+
+def run(settings: dict, checkpoint: Path, output: Path, tiles=None) -> dict:
+    ins = settings["inspect"]
+    model, meta = load_model(checkpoint)
+    if tiles is None:
+        tiles = validation_tiles(load_validation(settings), ins)
     trace = trace_model(model, tiles, ins["batch_size"])
     steps = tuple(t for t in ins["state_steps"] if t <= trace.states.shape[1])
     stats = state_statistics(trace, model.cfg.topk_ks, steps)

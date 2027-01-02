@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from topk_rnn.checkpoint_schedule import CheckpointConfig
 from topk_rnn.runtime.config import ConfigError, load
 from topk_rnn.runtime.optim import VALID_SCHEDULES
 
@@ -89,6 +90,7 @@ class Config:
     train: TrainConfig
     run: RunConfig
     data: DataConfig
+    checkpoint: CheckpointConfig
 
     def __post_init__(self) -> None:
         t, r = self.train, self.run

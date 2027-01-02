@@ -95,6 +95,7 @@ def _(importlib, source_commit, sys):
     import numpy as np
     import torch
 
+    from topk_rnn.checkpoint_schedule import CheckpointUploader
     from topk_rnn.config import load_config
     from topk_rnn.hilbert import d2xy, image_to_tiles, tiles_to_image
     from topk_rnn.imagenet import MANIFEST, ImageNetGray
@@ -140,6 +141,7 @@ def _(importlib, source_commit, sys):
         plt,
         psnr,
         replace,
+        CheckpointUploader,
         save_checkpoint,
         tiles_to_image,
         time,
@@ -365,10 +367,11 @@ def _(mo):
 
 
 @app.cell
-def _(TopKRNN, build_optimizer, config, device, torch):
+def _(CheckpointUploader, TopKRNN, build_optimizer, config, device, load_hf_token, torch):
     torch.manual_seed(config.train.seed)
     model = TopKRNN(config.model).to(device)
     optimizer = build_optimizer(model, config)
+    checkpoint_uploader = CheckpointUploader(config.checkpoint, config.run.name, config.run.output_dir, load_hf_token())
     training_state = {
         "step": 0,
         "history": [],
@@ -380,7 +383,7 @@ def _(TopKRNN, build_optimizer, config, device, torch):
         f"TopKRNN on {device}: {parameter_count:,} parameters ({sum(p.numel() for p in model.parameters() if p.requires_grad):,} trainable)"
     )
 
-    return model, optimizer, training_state
+    return checkpoint_uploader, model, optimizer, training_state
 
 
 @app.cell
@@ -604,6 +607,7 @@ def _(
     torch,
     train_button,
     train_data,
+    checkpoint_uploader,
     train_step,
     training_state,
 ):
@@ -643,6 +647,7 @@ def _(
             _metrics = train_step(model, optimizer, train_data[_idx].to(device), config, training_state["prefix_rng"])
             training_state["step"] = _step + 1
             _history.append({"step": _step + 1, "lr": _lr, **_metrics})
+            checkpoint_uploader.maybe_save(_step + 1, model, optimizer, config)
             _timed_out = (time.monotonic() - _start) / 60 >= max_minutes
             if (_i + 1) % config.run.log_every == 0 or _i == 0 or _i + 1 == config.run.steps or _timed_out:
                 print(
@@ -667,6 +672,7 @@ def _(
     finally:
         notify_training(_status, _error_type)
 
+    checkpoint_uploader.finish(training_state["step"], model, optimizer, config)
     training_summary = {"step": training_state["step"]}
     mo.vstack([plot_history(_history)]) if _history else mo.md("Training interrupted before the first step.")
 
