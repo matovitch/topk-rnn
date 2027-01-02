@@ -48,6 +48,7 @@ def _():
         list_run_checkpoints,
         load_model,
         resolve_checkpoint,
+        state_energy,
         state_statistics,
         tile_psnr,
         trace_model,
@@ -70,6 +71,7 @@ def _():
         resolve_checkpoint,
         root,
         settings,
+        state_energy,
         state_statistics,
         tile_psnr,
         trace_model,
@@ -239,6 +241,29 @@ def _(plots, state_steps, trace):
     return (fig_states,)
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## 3b. State energy
+
+    RMS-normed state $z$, each top-k truncation, and the restorer output that the decoder actually reads.
+    Values are reshaped to a square map. Colour follows the signed maps in lpap: red positive, blue negative,
+    white zero (`RdBu_r`, limits symmetric around 0). Each row shares one scale so truncated and restored
+    panels can be compared.
+    """)
+    return
+
+
+@app.cell
+def _(ins, model, plots, state_energy, trace):
+    energy_steps = tuple(t for t in ins["energy_steps"] if t <= trace.states.shape[1])
+    fig_energy = plots.state_energy_figure(
+        [state_energy(model, trace, t) for t in energy_steps], ins["energy_images"]
+    )
+    fig_energy  # noqa: B018
+    return energy_steps, fig_energy
+
+
 @app.cell
 def _(plots, stats):
     fig_coords = plots.coordinate_stats(stats)
@@ -339,6 +364,7 @@ def _(
     Path,
     curves,
     fig_coords,
+    fig_energy,
     fig_gallery,
     fig_gallery_last,
     fig_gates,
@@ -365,6 +391,7 @@ def _(
             "gallery_branches": fig_gallery,
             f"gallery_last{last_n}": fig_gallery_last,
             "progressive": fig_progressive,
+            "state_energy": fig_energy,
             "state_histograms": fig_states,
             "coordinate_stats": fig_coords,
             "topk_usage": fig_usage,
@@ -452,6 +479,7 @@ def _(
     run_choice,
     runs,
     settings,
+    state_energy,
     state_statistics,
     tile_psnr,
     trace,
@@ -473,6 +501,7 @@ def _(
             _tr = trace_model(_m, trace.tiles, ins["batch_size"])
             _steps = tuple(t for t in ins["state_steps"] if t <= _tr.states.shape[1])
             _stats = state_statistics(_tr, _m.cfg.topk_ks, _steps)
+            _energy_steps = tuple(t for t in ins["energy_steps"] if t <= _tr.states.shape[1])
             watch_cache[_filename] = {
                 "step": _step,
                 "stats": _stats,
@@ -480,6 +509,7 @@ def _(
                 "last_psnr": last_tiles_psnr(_tr, _last_n),
                 "trace": _tr,
                 "steps": _steps,
+                "energy": [state_energy(_m, _tr, t) for t in _energy_steps],
             }
         _entry = watch_cache[_filename]
         _latest = _entry
@@ -550,6 +580,7 @@ def _(
             mo.md(f"### Newest checkpoint (step {_latest['step']})"),
             plots.gallery_branches(_latest["trace"], ins["gallery_images"]),
             plots.gallery_last_tiles(_latest["trace"], ins["gallery_images"], _last_n),
+            plots.state_energy_figure(_latest["energy"], ins["energy_images"]),
             plots.state_histograms(_latest["trace"], _latest["steps"]),
             plots.psnr_figure(_latest["curves"]),
         ]

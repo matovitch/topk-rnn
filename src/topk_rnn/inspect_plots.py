@@ -11,7 +11,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 
 from topk_rnn.hilbert import last_tile_outlines
-from topk_rnn.inspect import Trace, assemble, image_last_tiles_psnr
+from topk_rnn.inspect import StateEnergy, Trace, assemble, image_last_tiles_psnr
 
 BRANCH_COLORS = {"k128": "tab:red", "k256": "tab:orange", "k512": "tab:green", "lossless": "tab:blue"}
 BASELINES = ("copy previous tile", "mean gray (0.5)")
@@ -196,6 +196,69 @@ def psnr_figure(curves: dict[str, list[float]]) -> Figure:
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8)
     fig.tight_layout()
+    return fig
+
+
+# Signed maps follow lpap_v3 src/lpap/inspector/plots.py plot_renderer_atoms:
+# RdBu_r, limits symmetric around 0. Shared ±max|value| per row, as in the original
+# lpap energy galleries (one scale per sample so panels in a row are comparable).
+ENERGY_CMAP = "RdBu_r"
+
+
+def _energy_side(d: int) -> int:
+    side = int(round(d**0.5))
+    if side * side != d:
+        raise ValueError(f"state dimension {d} is not a square, got {d}")
+    return side
+
+
+def _energy_panels(energy: StateEnergy, index: int) -> list[tuple[str, torch.Tensor]]:
+    panels = [("normed z", energy.normed[index])]
+    for name, branch in energy.branches.items():
+        panels.append((f"{name} truncated", branch.truncated[index]))
+        panels.append((f"{name} restored", branch.restored[index]))
+    return panels
+
+
+def state_energy_figure(energies: list[StateEnergy], count: int = 4) -> Figure:
+    """Red/blue maps of the RMS-normed state, each top-k truncation, and each restorer output.
+
+    One row per image and prefix length. Columns: normed z, then truncated and restored for each k.
+    Each row shares one symmetric colour scale; a colorbar on the right shows that scale.
+    """
+    if not energies:
+        raise ValueError("energies must contain at least one StateEnergy")
+    n = min(count, energies[0].normed.shape[0])
+    rows = n * len(energies)
+    cols = 1 + 2 * len(energies[0].branches)
+    fig, axes = plt.subplots(rows, cols, figsize=(1.7 * cols + 1.2, 1.85 * rows), squeeze=False, layout="constrained")
+    titles = [label for label, _ in _energy_panels(energies[0], 0)]
+    row = 0
+    for i in range(n):
+        for energy in energies:
+            panels = _energy_panels(energy, i)
+            vmax = max(float(values.detach().abs().max()) for _, values in panels)
+            vmax = max(vmax, 1e-12)
+            image = None
+            side = _energy_side(panels[0][1].numel())
+            for c, (_, values) in enumerate(panels):
+                ax = axes[row, c]
+                image = ax.imshow(
+                    values.detach().cpu().numpy().reshape(side, side),
+                    cmap=ENERGY_CMAP,
+                    vmin=-vmax,
+                    vmax=vmax,
+                    interpolation="nearest",
+                )
+                ax.set_xticks([])
+                ax.set_yticks([])
+                if row == 0:
+                    ax.set_title(titles[c], fontsize=8)
+            axes[row, 0].set_ylabel(f"#{i} t={energy.step}", fontsize=8)
+            fig.colorbar(image, ax=axes[row, :].tolist(), fraction=0.025, pad=0.02, shrink=0.9)
+            row += 1
+    steps = ", ".join(f"t={energy.step}" for energy in energies)
+    fig.suptitle(f"Internal state energy ({steps}): red +, blue −, white 0; shared ±max per row")
     return fig
 
 

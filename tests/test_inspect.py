@@ -11,11 +11,14 @@ from topk_rnn.inspect import (
     last_tiles_psnr,
     load_model,
     moments,
+    state_energy,
     state_statistics,
     tile_psnr,
     trace_model,
 )
 from topk_rnn.losses import psnr
+from topk_rnn.model import TopKRNN, branch_name
+from topk_rnn.topk import topk_cutoff
 from topk_rnn.train import build_optimizer, save_checkpoint
 
 
@@ -85,6 +88,31 @@ def test_last_tiles_psnr_pools_known_mse() -> None:
     # Unclamped last-4 MSE would differ, and pooling all 15 tiles would too.
     assert expected_mse != float((pred[:, -last_n:] - target).square().mean())
     assert expected_mse != float((pred.clamp(0, 1) - tiles[:, 1:]).square().mean())
+
+
+def test_state_energy_shapes_and_restorer(tiny_config: Config) -> None:
+    torch.manual_seed(0)
+    model = TopKRNN(tiny_config.model)
+    # Restorers start as the identity; a random model must actually change the truncated vector.
+    for parameter in model.restorers.parameters():
+        parameter.data.normal_()
+    tiles = random_batch(tiny_config, torch.Generator().manual_seed(1))
+    trace = trace_model(model, tiles, batch_size=2)
+    step = tiny_config.model.num_tiles - 1
+    energy = state_energy(model, trace, step)
+    n, d = tiles.shape[0], tiny_config.model.d_state
+    assert energy.step == step
+    assert energy.normed.shape == (n, d)
+    assert list(energy.branches) == [branch_name(k) for k in tiny_config.model.topk_ks]
+    z = energy.normed
+    for k in tiny_config.model.topk_ks:
+        branch = energy.branches[branch_name(k)]
+        truncated = topk_cutoff(z, k)[0]
+        assert branch.truncated.shape == branch.restored.shape == (n, d)
+        assert torch.equal(branch.truncated, truncated)
+        assert torch.equal(branch.restored, model.restorers(k, truncated))
+        assert not torch.equal(branch.restored, branch.truncated)
+        assert int((branch.truncated != 0).sum(dim=-1).max()) <= k
 
 
 def test_last_tile_outlines_match_mapping() -> None:

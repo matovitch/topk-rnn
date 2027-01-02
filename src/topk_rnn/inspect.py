@@ -247,5 +247,44 @@ def branch_order(model: TopKRNN) -> list[str]:
     return [branch_name(k) for k in model.cfg.topk_ks] + [LOSSLESS]
 
 
+@dataclass
+class BranchEnergy:
+    """Top-k truncation of the RMS-normed state and the restorer output fed to the decoder."""
+
+    truncated: torch.Tensor  # (N, d)
+    restored: torch.Tensor  # (N, d)
+
+
+@dataclass
+class StateEnergy:
+    """RMS-normed state and per-branch truncated/restored maps at one prefix length.
+
+    ``step`` is the 1-based prefix length t (states after reading t tiles). ``normed`` is z = RMS(s_t).
+    """
+
+    step: int
+    normed: torch.Tensor  # (N, d)
+    branches: dict[str, BranchEnergy]
+
+
+@torch.no_grad()
+def state_energy(model: TopKRNN, trace: Trace, step: int) -> StateEnergy:
+    """Normed state, top-k truncations and restorer outputs at prefix length ``step``.
+
+    Uses the same path as ``TopKRNN.decode_branches``: ``z = rms_normalize(states)``,
+    ``topk_cutoff(z, k)``, then ``model.restorers(k, truncated)``.
+    """
+    n_steps = trace.states.shape[1]
+    if not 1 <= step <= n_steps:
+        raise ValueError(f"step must lie in [1, {n_steps}], got {step}")
+    z = rms_normalize(trace.states[:, step - 1], model.cfg.rms_eps)
+    branches: dict[str, BranchEnergy] = {}
+    for k in model.cfg.topk_ks:
+        truncated = topk_cutoff(z, k)[0]
+        restored = model.restorers(k, truncated)
+        branches[branch_name(k)] = BranchEnergy(truncated=truncated, restored=restored)
+    return StateEnergy(step=step, normed=z, branches=branches)
+
+
 def assemble(tiles: torch.Tensor) -> np.ndarray:
     return tiles_to_image(tiles).numpy()

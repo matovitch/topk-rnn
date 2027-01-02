@@ -25,6 +25,7 @@ from topk_rnn.inspect import (
     last_tiles_psnr,
     load_model,
     resolve_checkpoint,
+    state_energy,
     state_statistics,
     tile_psnr,
     trace_model,
@@ -63,10 +64,14 @@ def run(settings: dict, checkpoint: Path, output: Path, tiles=None) -> dict:
     curves = tile_psnr(trace)
     last_n = ins["eval_last_tiles"]
     last_psnr = last_tiles_psnr(trace, last_n)
+    energy_steps = tuple(t for t in ins["energy_steps"] if t <= trace.states.shape[1])
     figures = {
         "gallery_branches": plots.gallery_branches(trace, ins["gallery_images"]),
         f"gallery_last{last_n}": plots.gallery_last_tiles(trace, ins["gallery_images"], last_n),
         "progressive": plots.progressive(trace, tuple(ins["prefixes"]), ins["progressive_images"]),
+        "state_energy": plots.state_energy_figure(
+            [state_energy(model, trace, t) for t in energy_steps], ins["energy_images"]
+        ),
         "state_histograms": plots.state_histograms(trace, steps),
         "coordinate_stats": plots.coordinate_stats(stats),
         "topk_usage": plots.usage_figure(stats),

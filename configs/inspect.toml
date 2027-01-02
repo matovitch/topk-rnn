@@ -14,6 +14,8 @@ revision = "main"
 [inspect]
 gallery_images = 8
 progressive_images = 4
+energy_images = 4  # validation images in the state-energy figure
+energy_steps = [15, 12]  # prefix lengths (t) shown as rows; 15 is the last predicted step
 eval_last_tiles = 4  # headline PSNR and last-tile gallery: tiles 13-16 (0-based 12-15)
 stats_images = 512  # validation images used for state statistics and PSNR
 batch_size = 64
