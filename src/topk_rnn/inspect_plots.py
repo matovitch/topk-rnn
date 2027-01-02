@@ -8,8 +8,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 
-from topk_rnn.inspect import Trace, assemble
+from topk_rnn.hilbert import last_tile_outlines
+from topk_rnn.inspect import Trace, assemble, image_last_tiles_psnr
 
 BRANCH_COLORS = {"k128": "tab:red", "k256": "tab:orange", "k512": "tab:green", "lossless": "tab:blue"}
 BASELINES = ("copy previous tile", "mean gray (0.5)")
@@ -37,6 +39,47 @@ def gallery_branches(trace: Trace, count: int = 8) -> Figure:
             if c == 0:
                 axes[r, c].set_ylabel(name)
     fig.suptitle("Original vs reconstruction (tile 1 original, tiles 2-16 predicted from their true prefix)")
+    fig.tight_layout()
+    return fig
+
+
+def reconstruction_last_tiles(trace: Trace, i: int, branch: str, last_n: int) -> torch.Tensor:
+    """Original tiles except the last `last_n`, which are teacher-forced predictions clamped to [0, 1]."""
+    tiles = trace.tiles[i].clone()
+    tiles[-last_n:] = trace.predictions[branch][i, -last_n:].clamp(0, 1)
+    return tiles
+
+
+def _outline_last_tiles(ax, last_n: int, num_tiles: int, color: str) -> None:
+    for x, y, width, height in last_tile_outlines(last_n, num_tiles=num_tiles):
+        ax.add_patch(Rectangle((x, y), width, height, fill=False, edgecolor=color, linewidth=0.7))
+
+
+def gallery_last_tiles(trace: Trace, count: int = 8, last_n: int = 4) -> Figure:
+    """Originals and last-`last_n` reconstructions: earlier tiles stay original, last tiles are predicted and outlined."""
+    n = min(count, len(trace.tiles))
+    rows = ["original", *trace.branches]
+    fig, axes = plt.subplots(len(rows), n, figsize=(1.7 * n, 1.9 * len(rows)), squeeze=False)
+    num_tiles = trace.tiles.shape[1]
+    first_tile = num_tiles - last_n + 1  # 1-based index of the first judged tile
+    for c in range(n):
+        for r, name in enumerate(rows):
+            ax = axes[r, c]
+            if name == "original":
+                _show(ax, trace.tiles[c])
+                _outline_last_tiles(ax, last_n, num_tiles, "0.85")
+                if r == 0:
+                    ax.set_title(f"#{c}", fontsize=8)
+            else:
+                _show(ax, reconstruction_last_tiles(trace, c, name, last_n))
+                _outline_last_tiles(ax, last_n, num_tiles, BRANCH_COLORS.get(name, "tab:cyan"))
+                ax.set_title(f"{image_last_tiles_psnr(trace, c, name, last_n):.1f} dB", fontsize=8)
+            if c == 0:
+                ax.set_ylabel(name)
+    fig.suptitle(
+        f"Last {last_n} tiles predicted (tiles {first_tile}–{trace.tiles.shape[1]}); "
+        "earlier tiles original; outlined tiles judged"
+    )
     fig.tight_layout()
     return fig
 

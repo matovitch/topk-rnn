@@ -43,6 +43,7 @@ def _():
     from topk_rnn.inspect import (
         download_checkpoint,
         hf_token,
+        last_tiles_psnr,
         list_checkpoints,
         list_run_checkpoints,
         load_model,
@@ -61,6 +62,7 @@ def _():
         list_run_checkpoints,
         load_config,
         load_imagenet,
+        last_tiles_psnr,
         load_model,
         np,
         plots,
@@ -165,6 +167,10 @@ def _(mo):
 
     Reconstructions are teacher-forced next-tile predictions: tile 1 is the original (it is never predicted), and each
     later tile is predicted from the true tiles before it. Predictions are clamped to [0, 1], as in the training notebook.
+
+    Early tiles have little context (some neighbours come later in the Hilbert order). The last-tile gallery keeps the
+    first tiles original and replaces only the last `eval_last_tiles` tiles with teacher-forced predictions; those tiles
+    are outlined. Titles show each image's last-tile PSNR.
     """)
     return
 
@@ -174,6 +180,13 @@ def _(ins, plots, trace):
     fig_gallery = plots.gallery_branches(trace, ins["gallery_images"])
     fig_gallery  # noqa: B018
     return (fig_gallery,)
+
+
+@app.cell
+def _(ins, plots, trace):
+    fig_gallery_last = plots.gallery_last_tiles(trace, ins["gallery_images"], ins["eval_last_tiles"])
+    fig_gallery_last  # noqa: B018
+    return (fig_gallery_last,)
 
 
 @app.cell
@@ -273,19 +286,32 @@ def _(mo, plots, stats, trace):
 def _(mo):
     mo.md("""
     ## 4. Next-tile PSNR per tile index
+
+    Headline score: PSNR of the MSE pooled over the last `eval_last_tiles` predicted tiles (tiles 13–16 when that
+    setting is 4). Predictions are clamped to [0, 1].
     """)
     return
 
 
 @app.cell
-def _(mo, plots, tile_psnr, trace):
+def _(ins, last_tiles_psnr, mo, plots, tile_psnr, trace):
     curves = tile_psnr(trace)
+    last_n = ins["eval_last_tiles"]
+    last_psnr = last_tiles_psnr(trace, last_n)
     fig_psnr = plots.psnr_figure(curves)
     _tiles = list(range(2, 2 + len(next(iter(curves.values())))))
     _header = "| branch | " + " | ".join(str(t) for t in _tiles) + " |\n|---|" + "---:|" * len(_tiles)
     _rows = [f"| {name} | " + " | ".join(f"{v:.2f}" for v in vals) + " |" for name, vals in curves.items()]
-    mo.vstack([fig_psnr, mo.md(_header + "\n" + "\n".join(_rows))])
-    return curves, fig_psnr
+    _last_header = f"| branch | last-{last_n} PSNR (dB) |\n|---|---:|"
+    _last_rows = [f"| {name} | {value:.2f} |" for name, value in last_psnr.items()]
+    mo.vstack(
+        [
+            mo.md(f"**Last {last_n} tiles** (pooled MSE)\n\n" + _last_header + "\n" + "\n".join(_last_rows)),
+            fig_psnr,
+            mo.md(_header + "\n" + "\n".join(_rows)),
+        ]
+    )
+    return curves, fig_psnr, last_n, last_psnr
 
 
 @app.cell(hide_code=True)
@@ -314,11 +340,14 @@ def _(
     curves,
     fig_coords,
     fig_gallery,
+    fig_gallery_last,
     fig_gates,
     fig_progressive,
     fig_psnr,
     fig_states,
     fig_usage,
+    last_n,
+    last_psnr,
     meta,
     mo,
     output_box,
@@ -334,6 +363,7 @@ def _(
     _paths = plots.save_all(
         {
             "gallery_branches": fig_gallery,
+            f"gallery_last{last_n}": fig_gallery_last,
             "progressive": fig_progressive,
             "state_histograms": fig_states,
             "coordinate_stats": fig_coords,
@@ -358,6 +388,7 @@ def _(
             for name, u in stats["usage"].items()
         },
         "psnr_db": curves,
+        f"psnr_last{last_n}": last_psnr,
         "figures": [str(p) for p in _paths],
     }
     (_out / "summary.json").write_text(json.dumps(_summary, indent=2))
@@ -414,6 +445,7 @@ def _(mo):
 def _(
     download_checkpoint,
     ins,
+    last_tiles_psnr,
     load_model,
     mo,
     plots,
@@ -429,6 +461,8 @@ def _(
     import matplotlib.pyplot as plt
 
     mo.stop(run_choice.value is None, mo.md("_No scheduled checkpoints found yet._"))
+    _last_n = ins["eval_last_tiles"]
+    _last_key = f"psnr_last{_last_n}"
     _rows = []
     _latest = None
     for _step, _filename in runs[run_choice.value]:
@@ -443,6 +477,7 @@ def _(
                 "step": _step,
                 "stats": _stats,
                 "curves": tile_psnr(_tr),
+                "last_psnr": last_tiles_psnr(_tr, _last_n),
                 "trace": _tr,
                 "steps": _steps,
             }
@@ -454,12 +489,14 @@ def _(
                 _row[f"{_label}/{_key}"] = _mm[_key]
         for _name, _vals in _entry["curves"].items():
             _row[f"psnr/{_name}"] = _vals[-1]
+        for _name, _value in _entry["last_psnr"].items():
+            _row[f"{_last_key}/{_name}"] = _value
         for _name, _u in _entry["stats"]["usage"].items():
             _row[f"dead/{_name}"] = _u["dead_share"]
         _rows.append(_row)
     _rows.sort(key=lambda r: r["step"])
     _xs = [max(r["step"], 1) for r in _rows]
-    _fig, _axes = plt.subplots(2, 2, figsize=(11, 7))
+    _fig, _axes = plt.subplots(3, 2, figsize=(11, 9))
     for _label in ("raw", "normed"):
         _axes[0, 0].plot(_xs, [r[f"{_label}/mean"] for r in _rows], marker="o", label=_label)
         _axes[0, 1].plot(_xs, [r[f"{_label}/skewness"] for r in _rows], marker="o", label=f"{_label} skewness")
@@ -467,15 +504,27 @@ def _(
             _xs, [r[f"{_label}/excess_kurtosis"] for r in _rows], marker="s", ls="--", label=f"{_label} excess kurtosis"
         )
     for _key in _rows[0]:
-        if _key.startswith("psnr/"):
+        if _key.startswith("psnr_last"):
             _axes[1, 0].plot(_xs, [r[_key] for r in _rows], marker="o", label=_key.split("/", 1)[1])
-        elif _key.startswith("dead/"):
+        elif _key.startswith("psnr/"):
             _axes[1, 1].plot(_xs, [r[_key] for r in _rows], marker="o", label=_key.split("/", 1)[1])
+        elif _key.startswith("dead/"):
+            _axes[2, 0].plot(_xs, [r[_key] for r in _rows], marker="o", label=_key.split("/", 1)[1])
+    _axes[2, 1].axis("off")
     for _ax, _title in zip(
         _axes.flat,
-        ("state mean", "state skewness and excess kurtosis", "tile-16 PSNR (dB)", "dead-latent share"),
+        (
+            "state mean",
+            "state skewness and excess kurtosis",
+            f"last-{_last_n} PSNR (dB)",
+            "tile-16 PSNR (dB)",
+            "dead-latent share",
+            "",
+        ),
         strict=True,
     ):
+        if not _title:
+            continue
         _ax.set_xscale("log")
         _ax.set_xlabel("step")
         _ax.set_title(_title)
@@ -483,13 +532,14 @@ def _(
         _ax.legend(fontsize=8)
     _fig.tight_layout()
     _table = (
-        "| step | raw mean | raw skew | normed mean | normed skew | normed kurtosis | PSNR lossless | dead k128 |\n"
+        "| step | raw mean | raw skew | normed mean | normed skew | normed kurtosis | "
+        f"last-{_last_n} PSNR lossless | PSNR lossless | dead k128 |\n"
     )
-    _table += "|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    _table += "|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
     _table += "\n".join(
         f"| {r['step']} | {r['raw/mean']:.4f} | {r['raw/skewness']:.3f} | {r['normed/mean']:.4f} | "
-        f"{r['normed/skewness']:.3f} | {r['normed/excess_kurtosis']:.3f} | {r['psnr/lossless']:.2f} | "
-        f"{r.get('dead/k128', float('nan')):.1%}"
+        f"{r['normed/skewness']:.3f} | {r['normed/excess_kurtosis']:.3f} | {r[f'{_last_key}/lossless']:.2f} | "
+        f"{r['psnr/lossless']:.2f} | {r.get('dead/k128', float('nan')):.1%}"
         for r in _rows
     )
     mo.vstack(
@@ -499,6 +549,7 @@ def _(
             _fig,
             mo.md(f"### Newest checkpoint (step {_latest['step']})"),
             plots.gallery_branches(_latest["trace"], ins["gallery_images"]),
+            plots.gallery_last_tiles(_latest["trace"], ins["gallery_images"], _last_n),
             plots.state_histograms(_latest["trace"], _latest["steps"]),
             plots.psnr_figure(_latest["curves"]),
         ]

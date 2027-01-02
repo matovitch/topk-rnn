@@ -87,3 +87,31 @@ def tiles_to_image(tiles: torch.Tensor) -> torch.Tensor:
     out = torch.empty_like(flat)
     out[..., tile_indices().flatten().to(tiles.device)] = flat
     return out.unflatten(-1, (SIDE, SIDE))
+
+
+def tile_box(tile: int) -> tuple[int, int, int, int]:
+    """Axis-aligned pixel box of `tile` in the 64×64 image: (x0, y0, width, height).
+
+    x is the column and y the row. Derived from `tile_indices`, so the box follows the Hilbert layout.
+    """
+    n_tiles = GRID * GRID
+    if not 0 <= tile < n_tiles:
+        raise ValueError(f"tile index must lie in [0, {n_tiles}), got {tile}")
+    indices = tile_indices()[tile]
+    ys, xs = indices // SIDE, indices % SIDE
+    x0, y0 = int(xs.min()), int(ys.min())
+    return x0, y0, int(xs.max()) - x0 + 1, int(ys.max()) - y0 + 1
+
+
+def last_tile_outlines(last_n: int, num_tiles: int = GRID * GRID) -> list[tuple[float, float, float, float]]:
+    """Matplotlib Rectangle (x, y, width, height) for each of the last `last_n` tiles.
+
+    Boxes come from `tile_box`. Pixel (0, 0) is centered at the origin of `imshow`, so each box is shifted by −0.5.
+    """
+    if not 1 <= last_n <= num_tiles:
+        raise ValueError(f"last_n must lie in [1, {num_tiles}], got {last_n}")
+    boxes = []
+    for tile in range(num_tiles - last_n, num_tiles):
+        x0, y0, width, height = tile_box(tile)
+        boxes.append((x0 - 0.5, y0 - 0.5, float(width), float(height)))
+    return boxes

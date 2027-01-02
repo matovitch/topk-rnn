@@ -215,6 +215,34 @@ def tile_psnr(trace: Trace) -> dict[str, list[float]]:
     return out
 
 
+def last_tiles_psnr(trace: Trace, last_n: int) -> dict[str, float]:
+    """PSNR of the MSE pooled over the last `last_n` predicted tiles, plus the copy and gray baselines.
+
+    Predictions are clamped to [0, 1], as in `tile_psnr`. With 16 tiles and last_n = 4 this scores tiles 13–16
+    (0-based indices 12–15, prediction indices 11–14).
+    """
+    n_pred = trace.tiles.shape[1] - 1
+    if not 1 <= last_n <= n_pred:
+        raise ValueError(f"last_n must lie in [1, {n_pred}], got {last_n}")
+    target = trace.tiles[:, -last_n:]
+    out: dict[str, float] = {}
+    for name, pred in trace.predictions.items():
+        mse = (pred[:, -last_n:].clamp(0, 1) - target).square().mean()
+        out[name] = psnr(float(mse))
+    copy_prev = (trace.tiles[:, -last_n - 1 : -1] - target).square().mean()
+    gray = (0.5 - target).square().mean()
+    out["copy previous tile"] = psnr(float(copy_prev))
+    out["mean gray (0.5)"] = psnr(float(gray))
+    return out
+
+
+def image_last_tiles_psnr(trace: Trace, index: int, branch: str, last_n: int) -> float:
+    """Last-`last_n` PSNR of one image and one branch (predictions clamped to [0, 1])."""
+    target = trace.tiles[index, -last_n:]
+    pred = trace.predictions[branch][index, -last_n:].clamp(0, 1)
+    return psnr(float((pred - target).square().mean()))
+
+
 def branch_order(model: TopKRNN) -> list[str]:
     return [branch_name(k) for k in model.cfg.topk_ks] + [LOSSLESS]
 

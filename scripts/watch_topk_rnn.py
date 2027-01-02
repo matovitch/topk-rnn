@@ -34,6 +34,9 @@ def history_row(step: int, summary: dict) -> dict:
             row[f"{label}/{key}"] = m[key]
     for name, values in summary["psnr_db"].items():
         row[f"psnr/{name}"] = values[-1]
+    last_key = next(k for k in summary if k.startswith("psnr_last"))
+    for name, value in summary[last_key].items():
+        row[f"{last_key}/{name}"] = value
     for name, u in summary["topk_usage"].items():
         row[f"dead/{name}"] = u["dead_share"]
     return row
@@ -42,23 +45,37 @@ def history_row(step: int, summary: dict) -> dict:
 def plot_history(rows: list[dict], path: Path) -> None:
     rows = sorted(rows, key=lambda r: r["step"])
     steps = [max(r["step"], 1) for r in rows]
-    fig, axes = plt.subplots(2, 2, figsize=(11, 7))
+    fig, axes = plt.subplots(3, 2, figsize=(11, 9))
     for label in ("raw", "normed"):
         axes[0, 0].plot(steps, [r[f"{label}/mean"] for r in rows], marker="o", label=label)
         axes[0, 1].plot(steps, [r[f"{label}/skewness"] for r in rows], marker="o", label=f"{label} skewness")
         axes[0, 1].plot(
             steps, [r[f"{label}/excess_kurtosis"] for r in rows], marker="s", ls="--", label=f"{label} excess kurtosis"
         )
+    last_prefix = next(k.split("/", 1)[0] for k in rows[0] if k.startswith("psnr_last"))
+    last_n = last_prefix.removeprefix("psnr_last")
     for key in rows[0]:
-        if key.startswith("psnr/"):
+        if key.startswith("psnr_last"):
             axes[1, 0].plot(steps, [r[key] for r in rows], marker="o", label=key.split("/", 1)[1])
-        elif key.startswith("dead/"):
+        elif key.startswith("psnr/"):
             axes[1, 1].plot(steps, [r[key] for r in rows], marker="o", label=key.split("/", 1)[1])
+        elif key.startswith("dead/"):
+            axes[2, 0].plot(steps, [r[key] for r in rows], marker="o", label=key.split("/", 1)[1])
+    axes[2, 1].axis("off")
     for ax, title in zip(
         axes.flat,
-        ("state mean", "state skewness and excess kurtosis", "tile-16 PSNR (dB)", "dead-latent share"),
+        (
+            "state mean",
+            "state skewness and excess kurtosis",
+            f"last-{last_n} PSNR (dB)",
+            "tile-16 PSNR (dB)",
+            "dead-latent share",
+            "",
+        ),
         strict=True,
     ):
+        if not title:
+            continue
         ax.set_xscale("log")
         ax.set_xlabel("step")
         ax.set_title(title)

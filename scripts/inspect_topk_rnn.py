@@ -20,7 +20,15 @@ matplotlib.use("Agg")
 from topk_rnn import inspect_plots as plots
 from topk_rnn.config import load_config
 from topk_rnn.imagenet import load_imagenet
-from topk_rnn.inspect import hf_token, load_model, resolve_checkpoint, state_statistics, tile_psnr, trace_model
+from topk_rnn.inspect import (
+    hf_token,
+    last_tiles_psnr,
+    load_model,
+    resolve_checkpoint,
+    state_statistics,
+    tile_psnr,
+    trace_model,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,8 +61,11 @@ def run(settings: dict, checkpoint: Path, output: Path, tiles=None) -> dict:
     steps = tuple(t for t in ins["state_steps"] if t <= trace.states.shape[1])
     stats = state_statistics(trace, model.cfg.topk_ks, steps)
     curves = tile_psnr(trace)
+    last_n = ins["eval_last_tiles"]
+    last_psnr = last_tiles_psnr(trace, last_n)
     figures = {
         "gallery_branches": plots.gallery_branches(trace, ins["gallery_images"]),
+        f"gallery_last{last_n}": plots.gallery_last_tiles(trace, ins["gallery_images"], last_n),
         "progressive": plots.progressive(trace, tuple(ins["prefixes"]), ins["progressive_images"]),
         "state_histograms": plots.state_histograms(trace, steps),
         "coordinate_stats": plots.coordinate_stats(stats),
@@ -81,6 +92,7 @@ def run(settings: dict, checkpoint: Path, output: Path, tiles=None) -> dict:
             for name, u in stats["usage"].items()
         },
         "psnr_db": curves,
+        f"psnr_last{last_n}": last_psnr,
         "figures": [str(p) for p in paths],
     }
     (output / "summary.json").write_text(json.dumps(summary, indent=2))
