@@ -15,7 +15,13 @@ import torch
 
 from topk_rnn.config import DEFAULT_CONFIG, Config, load_config
 from topk_rnn.data import Sampler
-from topk_rnn.losses import dead_latent_share, next_tile_loss, next_tile_targets, sample_prefix_lengths
+from topk_rnn.losses import (
+    dead_latent_share,
+    next_tile_loss,
+    next_tile_targets,
+    restrict_to_loss_tail,
+    sample_prefix_lengths,
+)
 from topk_rnn.model import LOSSLESS, TopKRNN
 from topk_rnn.runtime import checkpoint
 from topk_rnn.runtime.config import apply_overrides, from_dict, to_dict
@@ -40,10 +46,13 @@ def train_step(
     model.train()
     lengths = None
     if config.train.prefix_mode == "sampled":
-        lengths = sample_prefix_lengths(tiles.shape[0], tiles.shape[1], generator).to(tiles.device)
+        lengths = sample_prefix_lengths(tiles.shape[0], tiles.shape[1], generator, config.train.loss_tail).to(
+            tiles.device
+        )
     optimizer.zero_grad(set_to_none=True)
     predictions, states = model(tiles, lengths)
-    loss, per_branch = next_tile_loss(predictions, next_tile_targets(tiles, lengths))
+    predictions, targets = restrict_to_loss_tail(predictions, next_tile_targets(tiles, lengths), config.train.loss_tail)
+    loss, per_branch = next_tile_loss(predictions, targets)
     if not torch.isfinite(loss):
         raise FloatingPointError(f"non-finite loss: {loss.item()}")
     loss.backward()

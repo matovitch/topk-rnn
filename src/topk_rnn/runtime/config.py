@@ -1,5 +1,5 @@
 # Ported from lpap_v3 src/lpap/runtime/config.py
-"""Strict TOML to frozen dataclass loader: unknown and missing keys are errors."""
+"""Strict TOML to frozen dataclass loader: unknown keys are errors; missing keys use field defaults when present."""
 
 from __future__ import annotations
 
@@ -51,14 +51,20 @@ def from_dict(cls: type[T], data: Any, path: str = "") -> T:
     if not isinstance(data, dict):
         raise ConfigError(f"{path or cls.__name__}: expected a table")
     hints = typing.get_type_hints(cls)
-    fields = {field.name for field in dataclasses.fields(cls)}
-    unknown = sorted(set(data) - fields)
+    field_map = {field.name: field for field in dataclasses.fields(cls)}
+    unknown = sorted(set(data) - set(field_map))
     if unknown:
         raise ConfigError(f"{path or cls.__name__}: unknown keys {unknown}")
     values = {}
-    for name in fields:
+    for name, field in field_map.items():
         where = f"{path}.{name}" if path else name
         if name not in data:
+            if field.default is not dataclasses.MISSING:
+                values[name] = field.default
+                continue
+            if field.default_factory is not dataclasses.MISSING:
+                values[name] = field.default_factory()
+                continue
             if _is_optional(hints[name]):
                 values[name] = None
                 continue

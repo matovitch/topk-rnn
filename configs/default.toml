@@ -27,6 +27,8 @@ schedule = "cosine"
 grad_clip = 1.0
 # "sampled": one uniform prefix length per example. "all": every prefix of every example.
 prefix_mode = "sampled"
+# 0: loss uses every prefix. Otherwise only the last loss_tail predictions (tiles 16-loss_tail+1 .. 16).
+loss_tail = 0
 monitor_ks = [128, 512]
 
 [run]

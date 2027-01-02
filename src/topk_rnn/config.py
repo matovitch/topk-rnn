@@ -65,6 +65,7 @@ class TrainConfig:
     grad_clip: float
     prefix_mode: str
     monitor_ks: tuple[int, ...]
+    loss_tail: int = 0  # 0: every prefix; otherwise only the last `loss_tail` predictions
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,8 @@ class Config:
             raise ConfigError(f"unknown schedule {t.schedule!r}")
         if t.prefix_mode not in ("sampled", "all"):
             raise ConfigError(f"unknown prefix_mode {t.prefix_mode!r}; expected 'sampled' or 'all'")
+        if not 0 <= t.loss_tail < self.model.num_tiles:
+            raise ConfigError(f"loss_tail must lie in [0, {self.model.num_tiles - 1}], got {t.loss_tail}")
         if any(not 1 <= k <= self.model.d_state for k in t.monitor_ks):
             raise ConfigError("monitor_ks must lie in [1, d_state]")
         if self.data.source not in ("synthetic", "imagenet"):

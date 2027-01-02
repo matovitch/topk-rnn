@@ -59,6 +59,7 @@ The lpap trick of an exactly invertible lossless branch does not apply: the next
 - Loss: pixel L2 (mean squared error) between the prediction and the next tile, for each branch. The four branch losses are summed in parallel, as in lpap_v2. There is no reconstruction loss; this is not an autoencoder.
 - Every prefix counts: a prefix of length t predicts tile t+1, for t = 1 … 15. Tile 16 is the longest prefix and the main evaluation, scored with PSNR.
 - Following the original note, each example samples one prefix length, **uniformly** from 1 to 15 (`train.prefix_mode = "sampled"`). The scaffold also supports `"all"`, which averages the loss over all 15 prefixes of every example.
+- `train.loss_tail` (default 0) can restrict the loss to a tail of those prefixes. With `loss_tail = 4`, `"all"` averages only the last 4 predictions (tiles 13–16) and `"sampled"` draws prefix lengths only from that tail. The unroll still reads every tile, with full BPTT. 0 or an absent key means every prefix.
 - If uniform sampling struggles, try a curriculum that shifts the distribution from short to long prefixes during training. This is not implemented yet.
 - Inference: read tiles 1–15 without truncation and decode s₁₅ to predict tile 16.
 
@@ -78,7 +79,7 @@ Not implemented yet. Evaluate all of them on the same next-tile task, mainly til
 
 1. Joint training on next-tile prediction only; no reconstruction loss.
 2. Pixel L2 loss first.
-3. Next-tile prediction from every prefix; uniform prefix lengths first, curriculum later if needed.
+3. Next-tile prediction from every prefix; uniform prefix lengths first, curriculum later if needed. `train.loss_tail` may restrict the loss to the last prefixes.
 4. Eraser and writing vector depend on the state and the tile; full BPTT; zero initial state.
 5. Full downsampled ImageNet 64×64, grayscale, no augmentation for now.
 6. Tiles are 1D Hilbert-ordered vectors; signal-agnostic MLPs only.
