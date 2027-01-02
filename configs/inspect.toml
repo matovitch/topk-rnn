@@ -1,0 +1,21 @@
+# Checkpoint inspector (notebooks/inspect_topk_rnn.py and scripts/inspect_topk_rnn.py).
+
+[checkpoint]
+repo_id = "matovitch/topk-rnn"
+revision = "main"
+filename = ""  # empty: last .pt file in the repo, in name order
+local_path = ""  # if set, load this file instead of downloading
+
+[data]
+path = "data/imagenet64"  # validation split is downloaded here if missing
+repo_id = "matovitch/imagenet64-gray"
+revision = "main"
+
+[inspect]
+gallery_images = 8
+progressive_images = 4
+stats_images = 512  # validation images used for state statistics and PSNR
+batch_size = 64
+state_steps = [1, 2, 4, 8, 15]
+prefixes = [1, 2, 4, 8, 15]  # tiles read; 15 predicts tile 16
+output_dir = "/workspace/topk-rnn-inspect"
