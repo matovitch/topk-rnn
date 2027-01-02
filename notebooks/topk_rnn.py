@@ -1,7 +1,7 @@
 import marimo
 
-__generated_with = "0.26.1"
-app = marimo.App(width="medium", auto_download=["html"])
+__generated_with = "0.25.2"
+app = marimo.App(width="medium")
 
 
 @app.cell
@@ -70,7 +70,16 @@ def _():
         sys.path.insert(0, _src)
     print(f"topk-rnn @ {TOPK_GIT_REF} ({source_commit[:8]})")
 
-    return Path, importlib, os, root, source_commit, source_dir, sys
+    return (
+        Path,
+        importlib,
+        os,
+        root,
+        source_commit,
+        source_dir,
+        subprocess,
+        sys,
+    )
 
 
 @app.cell
@@ -404,12 +413,169 @@ def _(
     return
 
 
+@app.cell
+def _(
+    Path,
+    config,
+    device,
+    evaluate,
+    importlib,
+    json,
+    np,
+    psnr,
+    root,
+    subprocess,
+    sys,
+    training_state,
+    val_data,
+):
+    # Optional notifications adapted from lpap_v3 src/lpap/runtime/notify.py.
+    # tocsin is published as a conda package on prefix.dev/matovitch/tocsin.
+    import hashlib as _hashlib
+    import io as _io
+    import math as _math
+    import tarfile as _tarfile
+    import urllib.request as _urllib
+    import zipfile as _zipfile
+
+    def install_tocsin():
+        if importlib.util.find_spec("tocsin") is not None:
+            return importlib.import_module("tocsin")
+        _channel = "https://prefix.dev/matovitch/tocsin/noarch/"
+
+        def fetch(name):
+            with _urllib.urlopen(
+                _urllib.Request(_channel + name, headers={"User-Agent": "topk-rnn"}), timeout=30
+            ) as _response:
+                return _response.read()
+
+        _index = json.loads(fetch("repodata.json"))
+        _packages = []
+        for _name, _info in _index.get("packages.conda", {}).items():
+            if _info.get("name") == "tocsin":
+                _version = tuple(int(p) for p in _info["version"].split("."))
+                if _version >= (0, 2, 0):
+                    _packages.append((_version, _info.get("build_number", 0), _name, _info))
+        _, _, _name, _info = max(_packages, key=lambda p: p[:2])
+        _data = fetch(_name)
+        if _hashlib.sha256(_data).hexdigest() != _info["sha256"]:
+            raise RuntimeError("tocsin package checksum mismatch")
+        if importlib.util.find_spec("zstandard") is None:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "zstandard"],
+                check=True,
+            )
+            importlib.invalidate_caches()
+        _zstd = importlib.import_module("zstandard")
+        with _zipfile.ZipFile(_io.BytesIO(_data)) as _archive:
+            _member = next(n for n in _archive.namelist() if n.startswith("pkg-") and n.endswith(".tar.zst"))
+            with _zstd.ZstdDecompressor().stream_reader(_io.BytesIO(_archive.read(_member))) as _reader:
+                _tar_data = _reader.read()
+        _target = root / "tocsin"
+        _target.mkdir(parents=True, exist_ok=True)
+        with _tarfile.open(fileobj=_io.BytesIO(_tar_data)) as _tar:
+            for _entry in _tar.getmembers():
+                _parts = Path(_entry.name).parts
+                if _entry.isfile() and "site-packages" in _parts:
+                    _relative = _parts[_parts.index("site-packages") + 1 :]
+                    if _relative and _relative[0] == "tocsin" and ".." not in _relative:
+                        _dest = _target.joinpath(*_relative)
+                        _dest.parent.mkdir(parents=True, exist_ok=True)
+                        with _tar.extractfile(_entry) as _file:
+                            _dest.write_bytes(_file.read())
+        if str(_target) not in sys.path:
+            sys.path.insert(0, str(_target))
+        importlib.invalidate_caches()
+        return importlib.import_module("tocsin")
+
+    try:
+        tocsin_module = install_tocsin()
+    except Exception as _exc:
+        tocsin_module = None
+        print(f"tocsin unavailable; notifications disabled ({type(_exc).__name__}).")
+
+    def tile_baselines(split, count):
+        _count = min(count, len(split))
+        _sums = {"copy previous tile": 0.0, "mean gray (0.5)": 0.0}
+        for _offset in range(0, _count, 128):
+            _x = split[np.arange(_offset, min(_offset + 128, _count))]
+            _sums["copy previous tile"] += (_x[:, -2] - _x[:, -1]).square().sum().item()
+            _sums["mean gray (0.5)"] += (0.5 - _x[:, -1]).square().sum().item()
+        _result = {}
+        for _name, _sum in _sums.items():
+            _mse = _sum / (_count * config.model.tile_dim)
+            _result[_name] = {"mse": _mse, "psnr_db": psnr(_mse)}
+        return _result
+
+    validation_images = 4 if device.type == "cpu" else 256
+
+    def notify_training(status, error_type=None):
+        """Send one notification using TOML/environment config. Never raises."""
+        try:
+            if tocsin_module is None:
+                return
+            # TOCSIN_CONFIG, ./secrets.toml or ~/.config/tocsin.toml; environment variables take precedence.
+            _client = tocsin_module.Tocsin.load(source="topk-rnn")
+            if not _client.backends:
+                return
+
+            def clean(value):
+                if isinstance(value, dict):
+                    return {k: clean(v) for k, v in value.items()}
+                if isinstance(value, float) and not _math.isfinite(value):
+                    return None
+                return value
+
+            _history = training_state["history"]
+            _last = _history[-1] if _history else {}
+            _payload = {
+                "project": "topk-rnn",
+                "analyze": True,
+                "run_name": config.run.name,
+                "status": status,
+                "steps": training_state["step"],
+                "losses": {k.split("/", 1)[1]: v for k, v in _last.items() if k.startswith("loss/")},
+                "dead_latent_shares": {k.split("/", 1)[1]: v for k, v in _last.items() if k.startswith("dead/")},
+            }
+            if error_type:
+                _payload["error"] = error_type
+            if status != "failed" and val_data is not None:
+                try:
+                    _validation = evaluate(val_data, validation_images)
+                    _validation_baselines = tile_baselines(val_data, validation_images)
+                    training_state["validation"] = {
+                        "step": training_state["step"],
+                        "results": _validation,
+                        "baselines": _validation_baselines,
+                    }
+                    _payload["tile16_psnr"] = {k: v["psnr_db"] for k, v in _validation.items()}
+                    _payload["baselines"] = {k: v["psnr_db"] for k, v in _validation_baselines.items()}
+                    _payload["validation_images"] = min(validation_images, len(val_data))
+                except Exception as _exc:
+                    print(f"Notification evaluation failed ({type(_exc).__name__}).")
+            _payload = clean(_payload)
+            _client.send(
+                f"topk-rnn {config.run.name}: {status}",
+                json.dumps(_payload, allow_nan=False),
+                priority=1 if status == "failed" else 0,
+                data=_payload,
+            )
+        except Exception as _exc:
+            print(f"tocsin notification failed ({type(_exc).__name__}).")
+
+    return notify_training, tile_baselines, validation_images
+
+
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
     ## 5. Training
 
     Press the button to run `steps` training steps in this notebook. Pressing it again continues from the current weights; rerun the model cell to start over.
+
+    One tocsin notification is sent at the end of training, or on an error, when credentials are configured.
+    Set TOCSIN_WEBHOOK_URL and TOCSIN_WEBHOOK_SECRET in the kernel environment, or use [webhook] in a local secrets.toml
+    (or the file named by TOCSIN_CONFIG). Without credentials, no notification is sent.
     """)
 
     return
@@ -431,6 +597,7 @@ def _(
     max_minutes,
     mo,
     model,
+    notify_training,
     optimizer,
     plt,
     time,
@@ -462,9 +629,11 @@ def _(
         _fig.tight_layout()
         return _fig
 
-    _history = training_state["history"]
-    _start = time.monotonic()
+    _status, _error_type = "completed", None
+    training_state.pop("validation", None)
     try:
+        _history = training_state["history"]
+        _start = time.monotonic()
         for _i in range(config.run.steps):
             _step = training_state["step"]
             _lr = learning_rate(config.train, _i, config.run.steps)
@@ -488,10 +657,16 @@ def _(
             if _timed_out:
                 print(f"Stopped after {max_minutes} minutes.")
                 break
+        print(f"{training_state['step']} total steps; this cell took {time.monotonic() - _start:.1f} s")
     except KeyboardInterrupt:
+        _status = "interrupted"
         print("Training interrupted; current weights are kept in memory.")
+    except Exception as _exc:
+        _status, _error_type = "failed", type(_exc).__name__
+        raise
+    finally:
+        notify_training(_status, _error_type)
 
-    print(f"{training_state['step']} total steps; this cell took {time.monotonic() - _start:.1f} s")
     training_summary = {"step": training_state["step"]}
     mo.vstack([plot_history(_history)]) if _history else mo.md("Training interrupted before the first step.")
 
@@ -539,15 +714,29 @@ def _(config, device, mo, model, np, psnr, torch, val_data):
 
 
 @app.cell
-def _(device, evaluate, mo, training_state, training_summary, val_data):
+def _(
+    evaluate,
+    mo,
+    tile_baselines,
+    training_state,
+    training_summary,
+    val_data,
+    validation_images,
+):
     mo.stop(training_summary is None)
-    eval_images = 4 if device.type == "cpu" else 256
-    assert val_data is not None
-    _results = evaluate(val_data, eval_images)
+    _cached = training_state.get("validation")
+    if _cached is not None and _cached["step"] == training_summary["step"]:
+        _results = {**_cached["results"]}
+        _baselines = _cached["baselines"]
+    else:
+        _results = evaluate(val_data, validation_images)
+        _baselines = tile_baselines(val_data, validation_images)
     mo.md(
-        f"Tile-16 PSNR on {min(eval_images, len(val_data))} validation images, after **{training_state['step']}** training steps.\n\n"
+        f"Tile-16 PSNR on {min(validation_images, len(val_data))} validation images, after **{training_state['step']}** training steps.\n\n"
         + "| branch | MSE | PSNR (dB) |\n|---|---:|---:|\n"
-        + "\n".join(f"| {_name} | {_v['mse']:.6f} | {_v['psnr_db']:.2f} |" for _name, _v in _results.items())
+        + "\n".join(
+            f"| {_name} | {_v['mse']:.6f} | {_v['psnr_db']:.2f} |" for _name, _v in {**_results, **_baselines}.items()
+        )
     )
 
     return
