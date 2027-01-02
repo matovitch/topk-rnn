@@ -10,6 +10,14 @@ requires-python = ">=3.11"
 dependencies = [
   "torch>=2.8",
   "jaxtyping>=0.3",
+  "numpy>=2,<3",
+  "huggingface_hub>=0.30,<3",
+]
+
+[project.optional-dependencies]
+data = [
+  "pillow>=11,<14",
+  "pyarrow>=18,<27",
 ]
 
 [tool.setuptools.packages.find]

@@ -10,12 +10,16 @@ import torch
 from topk_rnn.topk import topk_cutoff
 
 
-def sample_prefix_lengths(batch: int, num_tiles: int, generator: torch.Generator) -> torch.Tensor:
-    """One uniform prefix length in [1, num_tiles − 1] per example.
+def sample_prefix_lengths(batch: int, num_tiles: int, generator: torch.Generator, loss_tail: int = 0) -> torch.Tensor:
+    """One uniform prefix length per example.
+
+    Prefix t predicts tile t+1. With loss_tail = 0 the length is uniform in [1, num_tiles − 1].
+    Otherwise it is uniform in the tail that predicts the last `loss_tail` tiles.
 
     TODO: replace with a curriculum that shifts toward longer prefixes if uniform sampling struggles.
     """
-    return torch.randint(1, num_tiles, (batch,), generator=generator)
+    low = 1 if loss_tail == 0 else num_tiles - loss_tail
+    return torch.randint(low, num_tiles, (batch,), generator=generator)
 
 
 def next_tile_targets(tiles: torch.Tensor, lengths: torch.Tensor | None = None) -> torch.Tensor:
@@ -23,6 +27,15 @@ def next_tile_targets(tiles: torch.Tensor, lengths: torch.Tensor | None = None) 
     if lengths is None:
         return tiles[:, 1:]
     return tiles[torch.arange(tiles.shape[0], device=tiles.device), lengths]
+
+
+def restrict_to_loss_tail(
+    predictions: dict[str, torch.Tensor], target: torch.Tensor, loss_tail: int
+) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
+    """Keep only the last `loss_tail` predictions when every prefix was decoded. 0 keeps all."""
+    if loss_tail == 0 or target.ndim == 2:
+        return predictions, target
+    return {name: pred[:, -loss_tail:] for name, pred in predictions.items()}, target[:, -loss_tail:]
 
 
 def next_tile_loss(

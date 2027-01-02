@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from topk_rnn.checkpoint_schedule import CheckpointConfig
 from topk_rnn.runtime.config import ConfigError, load
 from topk_rnn.runtime.optim import VALID_SCHEDULES
 
@@ -64,12 +65,24 @@ class TrainConfig:
     grad_clip: float
     prefix_mode: str
     monitor_ks: tuple[int, ...]
+    loss_tail: int = 0  # 0: every prefix; otherwise only the last `loss_tail` predictions
 
 
 @dataclass(frozen=True)
 class DataConfig:
     source: str
     path: str
+    repo_id: str
+    revision: str
+    source_repo_id: str
+    source_revision: str
+    images_per_shard: int
+    decode_batch_size: int
+    workers: int
+
+    def __post_init__(self) -> None:
+        if min(self.images_per_shard, self.decode_batch_size) <= 0 or self.workers < 0:
+            raise ConfigError("invalid data preparation sizes or worker count")
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,7 @@ class Config:
     train: TrainConfig
     run: RunConfig
     data: DataConfig
+    checkpoint: CheckpointConfig
 
     def __post_init__(self) -> None:
         t, r = self.train, self.run
@@ -87,6 +101,8 @@ class Config:
             raise ConfigError(f"unknown schedule {t.schedule!r}")
         if t.prefix_mode not in ("sampled", "all"):
             raise ConfigError(f"unknown prefix_mode {t.prefix_mode!r}; expected 'sampled' or 'all'")
+        if not 0 <= t.loss_tail < self.model.num_tiles:
+            raise ConfigError(f"loss_tail must lie in [0, {self.model.num_tiles - 1}], got {t.loss_tail}")
         if any(not 1 <= k <= self.model.d_state for k in t.monitor_ks):
             raise ConfigError("monitor_ks must lie in [1, d_state]")
         if self.data.source not in ("synthetic", "imagenet"):

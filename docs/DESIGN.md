@@ -8,12 +8,13 @@ lpap showed how strong the top-k autoencoder approach is. Here we want to find o
 
 ## Data
 
+- Storage and loading: `scripts/prepare_imagenet64_gray.py` writes sharded uint8 `.npy` arrays and a manifest; `src/topk_rnn/imagenet.py` downloads the private copy from Hugging Face and memory-maps the arrays. Training samples uniformly with replacement from the training split.
 - Full downsampled ImageNet 64×64 from the start: [benjamin-paine/imagenet-1k-64x64](https://huggingface.co/datasets/benjamin-paine/imagenet-1k-64x64). About 1.28M training images and about 1.9 GB of compressed parquet. As grayscale uint8, the training set is about 1.28M × 4096 B ≈ 5.2 GB.
 - Convert to grayscale and preprocess once into a compact array format. Scale pixels to [0, 1].
 - No data augmentation for now: the dataset is diverse and every prefix is trained.
-- Split each 64×64 image into 16 tiles of 16×16 pixels. Order the tiles along a **4×4 Hilbert curve**, so consecutive tiles are neighbors in the image.
-- Flatten each tile along a **16×16 Hilbert curve** into a 256-dimensional vector. Each image becomes a sequence x₁ … x₁₆. The mapping is implemented, with its inverse, in `src/topk_rnn/hilbert.py`.
-- Every tile within the image is read along a Hilbert curve with the same orientation.
+- Read each 64×64 image along **one continuous 64×64 Hilbert curve** and cut it into 16 consecutive chunks of 256 pixels.
+- Each chunk is one 16×16 tile, flattened in curve order into a 256-dimensional vector. Each image becomes a sequence x₁ … x₁₆. The mapping is implemented, with its inverse, in `src/topk_rnn/hilbert.py`.
+- Because the curve is continuous, the last pixel of a tile and the first pixel of the next tile are neighbors in the image. Each chunk is traversed with the rotation or reflection that keeps the curve continuous, so tiles do not all share one orientation.
 
 The architecture is **signal agnostic**: MLPs only, no convolutions, and no image or 2D prior. The model only sees 256-dimensional vectors. For an MLP, the Hilbert order inside a tile is just a storage convention (any fixed order is equivalent up to a permutation of the weights). The Hilbert order between tiles matters because it determines which neighbors the RNN has already seen.
 
@@ -58,6 +59,7 @@ The lpap trick of an exactly invertible lossless branch does not apply: the next
 - Loss: pixel L2 (mean squared error) between the prediction and the next tile, for each branch. The four branch losses are summed in parallel, as in lpap_v2. There is no reconstruction loss; this is not an autoencoder.
 - Every prefix counts: a prefix of length t predicts tile t+1, for t = 1 … 15. Tile 16 is the longest prefix and the main evaluation, scored with PSNR.
 - Following the original note, each example samples one prefix length, **uniformly** from 1 to 15 (`train.prefix_mode = "sampled"`). The scaffold also supports `"all"`, which averages the loss over all 15 prefixes of every example.
+- `train.loss_tail` (default 0) can restrict the loss to a tail of those prefixes. With `loss_tail = 4`, `"all"` averages only the last 4 predictions (tiles 13–16) and `"sampled"` draws prefix lengths only from that tail. The unroll still reads every tile, with full BPTT. 0 or an absent key means every prefix.
 - If uniform sampling struggles, try a curriculum that shifts the distribution from short to long prefixes during training. This is not implemented yet.
 - Inference: read tiles 1–15 without truncation and decode s₁₅ to predict tile 16.
 
@@ -77,7 +79,7 @@ Not implemented yet. Evaluate all of them on the same next-tile task, mainly til
 
 1. Joint training on next-tile prediction only; no reconstruction loss.
 2. Pixel L2 loss first.
-3. Next-tile prediction from every prefix; uniform prefix lengths first, curriculum later if needed.
+3. Next-tile prediction from every prefix; uniform prefix lengths first, curriculum later if needed. `train.loss_tail` may restrict the loss to the last prefixes.
 4. Eraser and writing vector depend on the state and the tile; full BPTT; zero initial state.
 5. Full downsampled ImageNet 64×64, grayscale, no augmentation for now.
 6. Tiles are 1D Hilbert-ordered vectors; signal-agnostic MLPs only.
@@ -100,7 +102,7 @@ These were not settled in the original discussion; the scaffold picks simple def
 
 ## Open points
 
-- **Data preparation format and pipeline**: storage format, download and conversion scripts, and train/validation splits.
+- **Data preparation format and pipeline**: resolved; see the Data section. The original train, validation and test splits are preserved.
 
 ## Roadmap
 

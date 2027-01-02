@@ -27,6 +27,8 @@ schedule = "cosine"
 grad_clip = 1.0
 # "sampled": one uniform prefix length per example. "all": every prefix of every example.
 prefix_mode = "sampled"
+# 0: loss uses every prefix. Otherwise only the last loss_tail predictions (tiles 16-loss_tail+1 .. 16).
+loss_tail = 0
 monitor_ks = [128, 512]
 
 [run]
@@ -39,3 +41,18 @@ output_dir = "runs"
 [data]
 source = "imagenet"
 path = "data/imagenet64"
+repo_id = "matovitch/imagenet64-gray"
+revision = "main"
+source_repo_id = "benjamin-paine/imagenet-1k-64x64"
+source_revision = "f12246fedf1127d5b34bea760b61ef00e0f3d603"
+images_per_shard = 200000  # 819 MB of grayscale uint8 images
+decode_batch_size = 1024
+workers = 0  # 0 uses all available CPUs
+
+[checkpoint]
+# Upload checkpoints to the HF model repo at steps first_step, first_step*factor, first_step*factor^2, ... and at the end.
+enabled = true
+repo_id = "matovitch/topk-rnn"
+first_step = 1000
+factor = 2.0
+run_id = ""  # empty uses [run].name

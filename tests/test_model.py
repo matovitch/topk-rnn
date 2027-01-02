@@ -6,7 +6,7 @@ from torch import nn
 
 from topk_rnn.config import Config, load_config
 from topk_rnn.data import random_batch
-from topk_rnn.losses import next_tile_loss, next_tile_targets, sample_prefix_lengths
+from topk_rnn.losses import next_tile_loss, next_tile_targets, restrict_to_loss_tail, sample_prefix_lengths
 from topk_rnn.model import LOSSLESS, TopKRNN
 from topk_rnn.runtime import checkpoint
 from topk_rnn.runtime.config import ConfigError
@@ -17,12 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_default_config() -> None:
     cfg = load_config(ROOT / "configs/default.toml")
+    assert cfg.data.source == "imagenet"
     assert cfg.model.d_state == 1024
     assert cfg.model.topk_ks == (128, 256, 512)
+    assert cfg.train.loss_tail == 0
     with pytest.raises(ConfigError):
         load_config(ROOT / "configs/default.toml", {"model.unknown": 1})
-    with pytest.raises(NotImplementedError):
-        train(cfg)
+    with pytest.raises(ConfigError):
+        load_config(ROOT / "configs/default.toml", {"train.loss_tail": 16})
 
 
 def test_forward_shapes(tiny_config: Config) -> None:
@@ -98,10 +100,59 @@ def test_prefix_sampling_and_targets() -> None:
     assert torch.equal(next_tile_targets(tiles), tiles[:, 1:])
 
 
+def test_loss_tail_absent_defaults_to_all_prefixes(tmp_path: Path) -> None:
+    text = (ROOT / "configs/default.toml").read_text()
+    stripped = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("loss_tail"))
+    path = tmp_path / "default.toml"
+    path.write_text(stripped)
+    assert load_config(path).train.loss_tail == 0
+
+
+def test_loss_tail_matches_manual_mse(tiny_config: Config) -> None:
+    model = TopKRNN(tiny_config.model)
+    tiles = random_batch(tiny_config, torch.Generator().manual_seed(0))
+    predictions, _ = model(tiles)
+    tail = 4
+    sliced, target = restrict_to_loss_tail(predictions, next_tile_targets(tiles), tail)
+    loss, per_branch = next_tile_loss(sliced, target)
+    manual = {
+        name: (pred[:, -tail:].float() - tiles[:, -tail:].float()).square().mean() for name, pred in predictions.items()
+    }
+    assert torch.allclose(loss, sum(manual.values()))
+    for name, value in manual.items():
+        assert torch.allclose(per_branch[name], value)
+    # The tail must ignore earlier prefixes.
+    full, _ = next_tile_loss(predictions, next_tile_targets(tiles))
+    assert not torch.allclose(loss, full)
+
+
+def test_sampled_prefix_lengths_stay_in_loss_tail() -> None:
+    tail = 4
+    lengths = sample_prefix_lengths(1000, 16, torch.Generator().manual_seed(0), loss_tail=tail)
+    assert set(lengths.tolist()) <= set(range(16 - tail, 16))
+    assert set(lengths.tolist()) == set(range(16 - tail, 16))
+
+
+def test_train_step_with_loss_tail(tiny_config: Config) -> None:
+    from dataclasses import replace
+
+    cfg = replace(tiny_config, train=replace(tiny_config.train, prefix_mode="all", loss_tail=4))
+    model = TopKRNN(cfg.model)
+    tiles = random_batch(cfg, torch.Generator().manual_seed(0))
+    with torch.no_grad():
+        predictions, _ = model(tiles)
+        sliced, target = restrict_to_loss_tail(predictions, next_tile_targets(tiles), 4)
+        expected, _ = next_tile_loss(sliced, target)
+    optimizer = build_optimizer(model, cfg)
+    metrics = train_step(model, optimizer, tiles, cfg, torch.Generator().manual_seed(0))
+    assert metrics["loss"] == pytest.approx(expected.item())
+
+
 def test_synthetic_training_run(tiny_config: Config) -> None:
     history = train(tiny_config)
     assert len(history) == 2
     run_dir = Path(tiny_config.run.output_dir) / tiny_config.run.name
     saved = checkpoint.load(run_dir / "last.pt")
     assert saved["step"] == 2
+    assert saved["config"]["train"]["loss_tail"] == 0
     assert (run_dir / "log.sqlite").is_file()
